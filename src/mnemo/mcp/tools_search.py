@@ -105,14 +105,23 @@ def _get_book_structure_impl(
         if not book:
             return f"Error: Book not found: {book_id}"
 
-        rows = chunk_repo.get_section_structure(book_id)
+        rows = chunk_repo.get_section_ranges(book_id)
 
         if not rows:
             return f"## {book.title}\n\nNo sections found."
 
+        # Fold each leaf range into every prefix so a node covers its descendants.
+        nodes: dict[tuple[str, ...], tuple[int, int, int]] = {}
+        for r in rows:
+            for depth in range(1, len(r.path) + 1):
+                key = r.path[:depth]
+                lo, hi, n = nodes.get(key, (r.start, r.end, 0))
+                nodes[key] = (min(lo, r.start), max(hi, r.end), n + r.chunk_count)
+
         lines = [f"## {book.title}", ""]
-        previous: list[str] = []
-        for sp in rows:
+        previous: tuple[str, ...] = ()
+        for r in rows:
+            sp = r.path
             if not sp:
                 continue
             # Print the ancestors this path doesn't share with the last one: a
@@ -122,7 +131,8 @@ def _get_book_structure_impl(
                 shared += 1
             shared = min(shared, len(sp) - 1)
             for depth in range(shared, len(sp)):
-                lines.append(f"{'  ' * depth}- {sp[depth]}")
+                lo, hi, n = nodes[sp[: depth + 1]]
+                lines.append(f"{'  ' * depth}- {sp[depth]} (seq {lo}\u2013{hi}, {n} chunks)")
             previous = sp
 
         return "\n".join(lines)
@@ -259,7 +269,8 @@ def get_book_structure(book_id: str) -> str:
     Returns an indented markdown outline of all sections in a book,
     ordered by reading sequence. Use this before searching to understand
     what chapters or sections exist, then pass a section name to
-    search_books to filter results.
+    search_books to filter results. Use the seq ranges with get_book_chunks
+    and the summary tools.
 
     Returns an indented markdown section outline, or an error message starting
     with "Error:".

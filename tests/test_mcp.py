@@ -1953,6 +1953,32 @@ class TestGetBookStructure:
             added_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
 
+    @staticmethod
+    def _r(path, start, end):
+        from mnemo.storage import SectionRange
+
+        return SectionRange(path=path, start=start, end=end, chunk_count=end - start + 1)
+
+    def test_structure_lines_carry_node_ranges(self):
+        """Each node's range and count cover all of its descendants."""
+        from mnemo.mcp.tools_search import _get_book_structure_impl
+
+        mock_book_repo = MagicMock()
+        mock_book_repo.get.return_value = self._make_book()
+        mock_chunk_repo = MagicMock()
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Part I", "Ch 1"), 0, 3),
+            self._r(("Part I", "Ch 2"), 4, 6),
+        ]
+
+        result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
+
+        assert result.splitlines()[2:] == [
+            "- Part I (seq 0\u20136, 7 chunks)",
+            "  - Ch 1 (seq 0\u20133, 4 chunks)",
+            "  - Ch 2 (seq 4\u20136, 3 chunks)",
+        ]
+
     def test_invalid_book_id_too_short(self):
         """book_id shorter than 6 chars returns validation error."""
         from mnemo.mcp.tools_search import _get_book_structure_impl
@@ -1994,7 +2020,7 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book()
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = []
+        mock_chunk_repo.get_section_ranges.return_value = []
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
@@ -2009,20 +2035,21 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book()
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [
-            ["Part I"],
-            ["Part I", "Chapter 1"],
-            ["Part I", "Chapter 1", "Section 1.1"],
-            ["Part I", "Chapter 2"],
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Part I",), 0, 0),
+            self._r(("Part I", "Chapter 1"), 1, 1),
+            self._r(("Part I", "Chapter 1", "Section 1.1"), 2, 2),
+            self._r(("Part I", "Chapter 2"), 3, 3),
         ]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
         assert "## Test Book" in result
-        assert "- Part I" in result
-        assert "  - Chapter 1" in result
-        assert "    - Section 1.1" in result
-        assert "  - Chapter 2" in result
+        lines = result.splitlines()
+        assert lines[2].startswith("- Part I")
+        assert lines[3].startswith("  - Chapter 1")
+        assert lines[4].startswith("    - Section 1.1")
+        assert lines[5].startswith("  - Chapter 2")
 
     def test_headings_without_own_chunks_are_listed(self):
         """A chapter whose text all sits in subsections still gets its line."""
@@ -2031,17 +2058,17 @@ class TestGetBookStructure:
         mock_book_repo = MagicMock()
         mock_book_repo.get.return_value = self._make_book()
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [
-            ["Overview"],
-            ["Ontology"],
-            ["Vocabularies", "Data catalogs"],
-            ["Vocabularies", "Discovery", "Data catalogs"],
-            ["Ontology", "Before we get started"],
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Overview",), 0, 0),
+            self._r(("Ontology",), 1, 1),
+            self._r(("Vocabularies", "Data catalogs"), 2, 2),
+            self._r(("Vocabularies", "Discovery", "Data catalogs"), 3, 3),
+            self._r(("Ontology", "Before we get started"), 4, 4),
         ]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
-        assert result.splitlines()[2:] == [
+        expected = [
             "- Overview",
             "- Ontology",
             "- Vocabularies",
@@ -2051,6 +2078,10 @@ class TestGetBookStructure:
             "- Ontology",
             "  - Before we get started",
         ]
+        lines = result.splitlines()[2:]
+        assert len(lines) == len(expected)
+        for line, want in zip(lines, expected, strict=True):
+            assert line.startswith(want + " (seq ")
 
     def test_book_structure_header_contains_title(self):
         """Output starts with '## {book.title}'."""
@@ -2060,7 +2091,7 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book(title="Learning Python")
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [["Chapter 1"]]
+        mock_chunk_repo.get_section_ranges.return_value = [self._r(("Chapter 1",), 0, 0)]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
