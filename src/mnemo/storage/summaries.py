@@ -20,7 +20,7 @@ _TABLES = ("section_summaries", "book_overviews", "reading_progress")
 # Partition key that identifies "the same logical row" in each table.
 _KEYS = {
     "section_summaries": "book_id, kind, start_sequence, end_sequence",
-    "book_overviews": "book_id, kind",
+    "book_overviews": "book_id, kind, through_sequence",
     "reading_progress": "book_id, kind",
 }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -142,7 +143,7 @@ def _seed_all(repo: SummaryRepository) -> None:
 
 def test_delete_older_versions_keeps_latest(repo: SummaryRepository) -> None:
     _seed_all(repo)
-    assert repo.delete(BOOK, "nonfiction", older_versions_only=True) == 3
+    assert repo.delete(BOOK, "nonfiction", older_versions_only=True) == 2
     got = repo.latest_section_summaries(BOOK, "nonfiction")
     assert [s.content for s in got] == ["b"]
     overview = repo.latest_overview(BOOK, "nonfiction")
@@ -185,3 +186,24 @@ def test_created_at_is_utc_and_roundtrips(repo: SummaryRepository) -> None:
     (got,) = repo.latest_section_summaries(BOOK, "nonfiction")
     assert got == s
     assert abs(datetime.now(UTC) - got.created_at) < timedelta(minutes=1)
+
+
+def test_prune_keeps_overviews_at_distinct_through(repo: SummaryRepository) -> None:
+    for through, content in ((4, "old4"), (4, "new4"), (9, "nine")):
+        repo.add_overview(
+            new_overview(book_id=BOOK, kind="fiction", through_sequence=through, content=content)
+        )
+    assert repo.delete(BOOK, "fiction", older_versions_only=True) == 1
+    at_six = repo.latest_overview(BOOK, "fiction", through=6)
+    assert at_six is not None and at_six.content == "new4"
+    latest = repo.latest_overview(BOOK, "fiction")
+    assert latest is not None and latest.content == "nine"
+
+
+def test_identical_created_at_ties_break_by_insertion(repo: SummaryRepository) -> None:
+    first = _section(0, 2, "first")
+    second = replace(_section(0, 2, "second"), created_at=first.created_at)
+    repo.add_section_summary(first)
+    repo.add_section_summary(second)
+    (got,) = repo.latest_section_summaries(BOOK, "nonfiction")
+    assert got.content == "second"
