@@ -15,6 +15,7 @@ from mnemo.services.summary_service import (
     reading_list,
     render_recap,
     resolve_position,
+    save_overview,
     save_section_summary,
     set_position,
     units_at_depth,
@@ -404,3 +405,28 @@ def test_saved_position_ahead_of_through(book_repo, chunk_repo, summary_repo) ->
     assert "Saved position (ahead of this recap): Ch 3" in nonfiction
     fiction = render_recap(build_view(BOOK, "fiction", through=3, **repos))
     assert "Ch 3" not in fiction and "Position" not in fiction
+
+
+def test_save_overview_stores_latest(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    o = save_overview(
+        BOOK, "nonfiction", 9, "the whole book", chunk_repo=chunk_repo, summary_repo=summary_repo
+    )
+    assert o.through_sequence == 9
+    stored = summary_repo.latest_overview(BOOK, "nonfiction", through=9)
+    assert stored is not None and stored.content == "the whole book"
+
+
+@pytest.mark.parametrize(
+    ("kind", "through", "content"),
+    [("nonfiction", 9, "  "), ("poetry", 9, "x"), ("nonfiction", 10, "x"), ("nonfiction", -1, "x")],
+)
+def test_save_overview_rejects_bad_input(
+    book_repo, chunk_repo, summary_repo, kind, through, content
+) -> None:
+    _three_chapters(chunk_repo)
+    with pytest.raises(ValueError):
+        save_overview(
+            BOOK, kind, through, content, chunk_repo=chunk_repo, summary_repo=summary_repo
+        )
+    assert summary_repo.latest_overview(BOOK, "nonfiction", through=9) is None

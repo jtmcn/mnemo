@@ -51,7 +51,7 @@ class TestServerSetup:
         from mnemo.mcp.server import mcp
 
         sync_tools = [t for t in await mcp.list_tools() if not inspect.iscoroutinefunction(t.fn)]
-        assert len(sync_tools) == 7
+        assert len(sync_tools) == 13
         threaded = [t.name for t in sync_tools if t.run_in_thread]
         assert threaded == []
 

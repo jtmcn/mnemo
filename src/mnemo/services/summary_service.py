@@ -17,6 +17,7 @@ from mnemo.storage.summaries import (
     ReadingPosition,
     SectionSummary,
     SummaryRepository,
+    new_overview,
     new_position,
     new_section_summary,
 )
@@ -302,6 +303,27 @@ def save_section_summary(
     )
     summary_repo.add_section_summary(summary)
     return summary
+
+
+def save_overview(
+    book_id: str,
+    kind: SummaryKind,
+    through_sequence: int,
+    content: str,
+    *,
+    chunk_repo: ChunkRepository,
+    summary_repo: SummaryRepository,
+) -> BookOverview:
+    _check_kind(kind)
+    if not content.strip():
+        raise ValueError("Overview content is blank")
+    if chunk_repo.fingerprint_range(book_id, through_sequence, through_sequence) is None:
+        raise ValueError(f"Sequence {through_sequence} is not in book {book_id}")
+    overview = new_overview(
+        book_id=book_id, kind=kind, through_sequence=through_sequence, content=content
+    )
+    summary_repo.add_overview(overview)
+    return overview
 
 
 def set_position(

@@ -11,7 +11,13 @@ from __future__ import annotations
 import sqlite3
 
 from mnemo.search import SearchService
-from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+from mnemo.storage import (
+    BookRepository,
+    ChunkRepository,
+    SummaryRepository,
+    get_connection,
+    init_db,
+)
 from mnemo.storage.database import get_db_path
 
 _search_service: SearchService | None = None
@@ -44,6 +50,11 @@ def make_book_repo() -> BookRepository:
 def make_chunk_repo() -> ChunkRepository:
     """Get a ChunkRepository over the shared connection."""
     return ChunkRepository(_connection())
+
+
+def make_summary_repo() -> SummaryRepository:
+    """Get a SummaryRepository over the shared connection."""
+    return SummaryRepository(_connection())
 
 
 def reset() -> None:
