@@ -1,0 +1,305 @@
+"""Tests for summary_service: units, coverage, staleness, position and recap."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from mnemo.models import Book, Chunk
+from mnemo.services.summary_service import (
+    ResolvedPosition,
+    Unit,
+    build_view,
+    reading_list,
+    render_recap,
+    resolve_position,
+    save_section_summary,
+    set_position,
+    units_at_depth,
+)
+from mnemo.storage import SectionRange, SummaryRepository
+from mnemo.storage.database import get_connection, init_db
+from mnemo.storage.repository import BookRepository, ChunkRepository
+from mnemo.storage.summaries import new_overview, new_position
+
+BOOK = "abc123"
+
+
+@pytest.fixture
+def conn(tmp_path: Path):
+    init_db(tmp_path / "m.db")
+    connection = get_connection(tmp_path / "m.db")
+    yield connection
+    connection.close()
+
+
+@pytest.fixture
+def book_repo(conn) -> BookRepository:
+    books = BookRepository(conn)
+    books.add(Book(id=BOOK, title="Dune", file_hash="a" * 64))
+    return books
+
+
+@pytest.fixture
+def chunk_repo(conn, book_repo: BookRepository) -> ChunkRepository:
+    return ChunkRepository(conn)
+
+
+@pytest.fixture
+def summary_repo(conn) -> SummaryRepository:
+    return SummaryRepository(conn)
+
+
+def _chunk(seq: int, path: list[str]) -> Chunk:
+    return Chunk(
+        book_id=BOOK, content=f"content {seq}", token_count=5, section_path=path, sequence=seq
+    )
+
+
+def _three_chapters(chunk_repo: ChunkRepository) -> None:
+    # Ch 1: 0-3, Ch 2: 4-6, Ch 3: 7-9
+    spans = {"Ch 1": range(0, 4), "Ch 2": range(4, 7), "Ch 3": range(7, 10)}
+    chunk_repo.add_many([_chunk(i, [name]) for name, seqs in spans.items() for i in seqs])
+
+
+def _repos(book_repo, chunk_repo, summary_repo) -> dict:
+    return {"book_repo": book_repo, "chunk_repo": chunk_repo, "summary_repo": summary_repo}
+
+
+def _save(chunk_repo, summary_repo, path, start, end, content="summary", kind="nonfiction"):
+    return save_section_summary(
+        BOOK,
+        kind,
+        list(path),
+        path[-1] if path else "Untitled",
+        start,
+        end,
+        content,
+        chunk_repo=chunk_repo,
+        summary_repo=summary_repo,
+    )
+
+
+def test_units_at_depth_groups_parts_and_chapters() -> None:
+    ranges = [
+        SectionRange(("Part I", "Ch 1"), 0, 3, 4),
+        SectionRange(("Part I", "Ch 2"), 4, 6, 3),
+        SectionRange(("Part II", "Ch 3"), 7, 9, 3),
+    ]
+    assert units_at_depth(ranges, 1) == [
+        Unit(("Part I",), "Part I", 0, 6),
+        Unit(("Part II",), "Part II", 7, 9),
+    ]
+    assert [u.label for u in units_at_depth(ranges, 2)] == ["Ch 1", "Ch 2", "Ch 3"]
+
+
+def test_units_at_depth_uses_last_element_when_path_shorter() -> None:
+    ranges = [SectionRange(("Intro",), 0, 1, 2), SectionRange(("Part I", "Ch 1"), 2, 3, 2)]
+    assert units_at_depth(ranges, 2) == [
+        Unit(("Intro",), "Intro", 0, 1),
+        Unit(("Part I", "Ch 1"), "Ch 1", 2, 3),
+    ]
+
+
+def test_uncovered_stops_at_target_and_truncates(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3)
+    view = build_view(BOOK, "nonfiction", through=5, **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.uncovered == [Unit(("Ch 2",), "Ch 2", 4, 5)]
+    assert view.stale == []
+    assert view.total_units == 3
+
+
+def test_stale_summary_listed_not_covered(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3)
+    conn.execute("UPDATE chunks SET content = 'rewritten' WHERE sequence = 2")
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [e.stale for e in view.entries] == [True]
+    assert view.stale == [Unit(("Ch 1",), "Ch 1", 0, 3)]
+    assert [u.label for u in view.uncovered] == ["Ch 2", "Ch 3"]
+    assert "### Ch 1 (seq 0–3) — possibly stale" in render_recap(view)
+
+
+def test_checkpoint_uses_older_overview(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6)
+    for through, text in ((6, "at six"), (9, "at nine")):
+        summary_repo.add_overview(
+            new_overview(book_id=BOOK, kind="nonfiction", through_sequence=through, content=text)
+        )
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view7 = build_view(BOOK, "nonfiction", through=7, **repos)
+    assert view7.overview is not None and view7.overview.content == "at six"
+    view3 = build_view(BOOK, "nonfiction", through=3, **repos)
+    assert view3.overview is None
+    assert [e.summary.start_sequence for e in view3.entries] == [0]
+
+
+def test_position_targets_uncovered(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.position == ResolvedPosition(("Ch 2",), 6, False)
+    assert [u.label for u in view.uncovered] == ["Ch 1", "Ch 2"]
+    assert render_recap(view).rstrip().endswith("Position: Ch 2")
+
+
+def test_position_uncertain_when_path_gone(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    conn.execute(
+        "UPDATE chunks SET section_path = ? WHERE section_path = ?",
+        (json.dumps(["Chapter Two"]), json.dumps(["Ch 2"])),
+    )
+    view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.position == ResolvedPosition(("Ch 2",), None, True)
+    # Target falls back to the end of the book.
+    assert [u.label for u in view.uncovered] == ["Ch 1", "Chapter Two", "Ch 3"]
+    assert "Position uncertain (outline changed): Ch 2" in render_recap(view)
+
+
+def test_reference_view_has_no_position(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    summary_repo.add_position(
+        new_position(book_id=BOOK, kind="reference", section_path=("Ch 1",), through_sequence=3)
+    )
+    view = build_view(BOOK, "reference", **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.position is None
+    assert len(view.uncovered) == 3
+
+
+def test_set_position_rejects_reference(chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    with pytest.raises(ValueError):
+        set_position(BOOK, "reference", ["Ch 1"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    with pytest.raises(ValueError):
+        set_position(BOOK, "fiction", ["Nope"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    assert summary_repo.latest_positions() == []
+
+
+def test_set_position_by_prefix_stores_last_chunk(chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many(
+        [_chunk(i, ["Part I", "Ch 1"]) for i in range(3)]
+        + [_chunk(i, ["Part I", "Ch 2"]) for i in range(3, 5)]
+    )
+    kw = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    p = set_position(BOOK, "fiction", ["Part I"], through_sequence=0, **kw)
+    assert (p.section_path, p.through_sequence) == (("Part I",), 4)
+
+
+def test_set_position_empty_path_needs_valid_sequence(chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(5)])
+    kw = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    with pytest.raises(ValueError):
+        set_position(BOOK, "fiction", [], **kw)
+    with pytest.raises(ValueError):
+        set_position(BOOK, "fiction", [], through_sequence=5, **kw)
+    p = set_position(BOOK, "fiction", [], through_sequence=2, **kw)
+    assert (p.section_path, p.through_sequence) == ((), 2)
+
+
+def test_resolve_empty_path_by_stored_sequence() -> None:
+    p = new_position(book_id=BOOK, kind="fiction", section_path=(), through_sequence=4)
+    ranges = [SectionRange(("Ch 1",), 0, 9, 10)]
+    assert resolve_position(p, ranges, last_sequence=9) == ResolvedPosition((), 4, False)
+    assert resolve_position(p, ranges, last_sequence=3) == ResolvedPosition((), None, True)
+
+
+def test_headingless_book_is_one_untitled_unit(book_repo, chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(10)])
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "nonfiction", **repos)
+    assert view.uncovered == [Unit((), "Untitled (seq 0–9)", 0, 9)]
+    assert view.total_units == 1
+    view = build_view(BOOK, "nonfiction", through=4, **repos)
+    assert view.uncovered == [Unit((), "Untitled (seq 0–4)", 0, 4)]
+    assert "- Untitled (seq 0–4)\n" in render_recap(view) + "\n"
+
+
+def test_front_matter_gap_is_tiled(book_repo, chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many(
+        [_chunk(0, []), _chunk(1, [])]
+        + [_chunk(i, ["Ch 1"]) for i in range(2, 5)]
+        + [_chunk(5, [])]
+    )
+    _save(chunk_repo, summary_repo, ("Ch 1",), 2, 4)
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.uncovered == [
+        Unit((), "Untitled (seq 0–1)", 0, 1),
+        Unit((), "Untitled (seq 5–5)", 5, 5),
+    ]
+    assert view.total_units == 3
+
+
+def test_build_view_missing_book_raises(book_repo, chunk_repo, summary_repo) -> None:
+    with pytest.raises(LookupError):
+        build_view("ffffff", "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+
+
+def test_save_rejects_blank_and_out_of_range(conn, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    for start, end, content, kind in (
+        (0, 3, "   ", "nonfiction"),
+        (3, 0, "text", "nonfiction"),
+        (7, 10, "text", "nonfiction"),
+        (0, 3, "text", "poetry"),
+    ):
+        with pytest.raises(ValueError):
+            _save(chunk_repo, summary_repo, ("Ch 1",), start, end, content, kind)
+    assert conn.execute("SELECT COUNT(*) FROM section_summaries").fetchone()[0] == 0
+
+
+def test_save_stores_fingerprint(chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    s = _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3)
+    assert s.content_fingerprint == chunk_repo.fingerprint_range(BOOK, 0, 3)
+    assert summary_repo.latest_section_summaries(BOOK, "nonfiction") == [s]
+
+
+def test_reading_list_reports_mapped_for_reference(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="reference")
+    rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.kind, row.title, row.mapped, row.total) == ("reference", "Dune", 1, 3)
+
+
+def test_reading_list_reports_percent_for_fiction(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    summary_repo.add_position(
+        new_position(book_id="ffffff", kind="fiction", section_path=("X",), through_sequence=1)
+    )
+    rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
+    assert len(rows) == 1
+    assert (rows[0].kind, rows[0].label, rows[0].percent) == ("fiction", "Ch 2", 0.7)
+
+
+def test_render_recap_order(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6, "second")
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, "first")
+    summary_repo.add_overview(
+        new_overview(book_id=BOOK, kind="nonfiction", through_sequence=9, content="big picture")
+    )
+    text = render_recap(
+        build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    )
+    assert text.startswith("## Dune — nonfiction recap")
+    marks = [
+        "big picture",
+        "### Ch 1 (seq 0–3)",
+        "first",
+        "### Ch 2 (seq 4–6)",
+        "second",
+        "Not yet summarized",
+        "- Ch 3 (seq 7–9)",
+    ]
+    positions = [text.index(m) for m in marks]
+    assert positions == sorted(positions)
+    assert "Stale" not in text
