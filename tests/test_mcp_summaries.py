@@ -141,17 +141,32 @@ def test_set_position_reference_errors(conn, repos) -> None:
     assert _set_reading_position_impl(BOOK, "fiction", [], through_sequence=5, **kw)[:6] != "Error:"
 
 
-def test_delete_summaries_older_only_reports_count(repos) -> None:
+def test_delete_summaries_older_only_reports_count(conn, repos) -> None:
     _save(repos, content="v1")
     _save(repos, content="v2")
     kw = {"summary_repo": repos["summary_repo"]}
-    out = _delete_summaries_impl(BOOK, **kw)
-    assert "1" in out
+    assert _delete_summaries_impl(BOOK, **kw).startswith("Deleted 1 row (older versions")
+    assert _count(conn) == 1
     assert "v2" in _get_summaries_impl(BOOK, "nonfiction", **repos)
     out = _delete_summaries_impl(BOOK, "nonfiction", older_versions_only=False, **kw)
-    assert "1" in out
-    assert "Ch 1" not in _get_summaries_impl(BOOK, "nonfiction", **repos).split("Not yet")[0]
+    assert out == "Deleted 1 row (all versions of nonfiction summaries) in abc123"
+    recap = _get_summaries_impl(BOOK, "nonfiction", **repos)
+    assert "### Ch 1" not in recap and "v2" not in recap
+    assert _count(conn) == 0
+    assert "summaries of all kinds" in _delete_summaries_impl(BOOK, **kw)
     assert _delete_summaries_impl("x", **kw).startswith("Error: book_id")
+
+
+def test_delete_all_also_removes_reading_position(conn, repos) -> None:
+    kw = {"chunk_repo": repos["chunk_repo"], "summary_repo": repos["summary_repo"]}
+    _set_reading_position_impl(BOOK, "fiction", ["Ch 2"], **kw)
+    assert _count(conn) == 1
+    out = _delete_summaries_impl(
+        BOOK, "fiction", older_versions_only=False, summary_repo=repos["summary_repo"]
+    )
+    assert out.startswith("Deleted 1 row")
+    assert _count(conn) == 0
+    assert _list_reading_impl(**repos) == "No books in progress."
 
 
 def test_list_reading_empty_and_populated(repos) -> None:

@@ -202,8 +202,10 @@ def _delete_summaries_impl(
         count = summary_repo.delete(book_id, kind, older_versions_only=older_versions_only)
     except (ValueError, LookupError) as e:
         return f"Error: {e}"
-    scope = "older versions of" if older_versions_only else "all"
-    return f"Deleted {count} rows ({scope} {kind or 'all kinds of'} summaries) in {book_id}"
+    scope = "older versions" if older_versions_only else "all versions"
+    target = f"{kind} summaries" if kind else "summaries of all kinds"
+    noun = "row" if count == 1 else "rows"
+    return f"Deleted {count} {noun} ({scope} of {target}) in {book_id}"
 
 
 # MCP tool registrations (delegate to implementations)
@@ -233,6 +235,7 @@ def save_section_summary(
     summary the user will want again, so later recaps need not re-read it.
     Call get_summaries first to see which sections are not yet summarized.
     Saving the same section again adds a newer version; the latest wins.
+    Write only from the book's text, never from outside knowledge of the book.
 
     Returns one confirmation line, or an error message starting with "Error:".
 
@@ -280,6 +283,7 @@ def save_book_overview(
     stop earlier use the newest overview that does not reach past their stopping
     point, so set through_sequence to the last chunk the overview draws on (never
     include text beyond what the reader has finished for fiction).
+    Write only from the book's text, never from outside knowledge of the book.
 
     Returns one confirmation line, or an error message starting with "Error:".
 
@@ -427,7 +431,7 @@ def delete_summaries(
     Use this only when the user asks to clear or redo summaries. By default
     it removes superseded versions and keeps the latest of each. With
     older_versions_only=False it removes everything for the book, including
-    reading positions; confirm with the user first.
+    reading positions. Both modes delete permanently; confirm with the user first.
 
     Returns a line with the number of rows deleted, or an error message
     starting with "Error:".

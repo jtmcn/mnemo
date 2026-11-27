@@ -314,6 +314,7 @@ def save_overview(
     chunk_repo: ChunkRepository,
     summary_repo: SummaryRepository,
 ) -> BookOverview:
+    """Save an overview covering the book through `through_sequence`."""
     _check_kind(kind)
     if not content.strip():
         raise ValueError("Overview content is blank")
