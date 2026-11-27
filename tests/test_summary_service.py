@@ -303,3 +303,15 @@ def test_render_recap_order(book_repo, chunk_repo, summary_repo) -> None:
     positions = [text.index(m) for m in marks]
     assert positions == sorted(positions)
     assert "Stale" not in text
+
+
+def test_reference_row_activity_and_ignores_positions(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="reference")
+    summary_repo.add_position(
+        new_position(book_id=BOOK, kind="reference", section_path=("Ch 1",), through_sequence=3)
+    )
+    overview = new_overview(book_id=BOOK, kind="reference", through_sequence=9, content="map")
+    summary_repo.add_overview(overview)
+    rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
+    assert [(r.kind, r.last_activity) for r in rows] == [("reference", overview.created_at)]
