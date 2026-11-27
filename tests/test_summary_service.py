@@ -150,14 +150,14 @@ def test_position_targets_uncovered(book_repo, chunk_repo, summary_repo) -> None
 
 def test_position_uncertain_when_path_gone(conn, book_repo, chunk_repo, summary_repo) -> None:
     _three_chapters(chunk_repo)
-    set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    set_position(BOOK, "nonfiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
     conn.execute(
         "UPDATE chunks SET section_path = ? WHERE section_path = ?",
         (json.dumps(["Chapter Two"]), json.dumps(["Ch 2"])),
     )
-    view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
     assert view.position == ResolvedPosition(("Ch 2",), None, True)
-    # Target falls back to the end of the book.
+    # Non-fiction falls back to the end of the book.
     assert [u.label for u in view.uncovered] == ["Ch 1", "Chapter Two", "Ch 3"]
     assert "Position uncertain (outline changed): Ch 2" in render_recap(view)
 
@@ -315,3 +315,92 @@ def test_reference_row_activity_and_ignores_positions(book_repo, chunk_repo, sum
     summary_repo.add_overview(overview)
     rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
     assert [(r.kind, r.last_activity) for r in rows] == [("reference", overview.created_at)]
+
+
+def test_straddling_entry_hidden_at_through(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="fiction")
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6, "spoiler", "fiction")
+    view = build_view(BOOK, "fiction", through=5, **_repos(book_repo, chunk_repo, summary_repo))
+    assert [e.summary.start_sequence for e in view.entries] == [0]
+    assert view.uncovered == [Unit(("Ch 2",), "Ch 2", 4, 5)]
+    assert "spoiler" not in render_recap(view)
+
+
+def test_entries_bounded_by_saved_position(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="fiction")
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6, kind="fiction")
+    set_position(BOOK, "fiction", ["Ch 1"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [e.summary.start_sequence for e in view.entries] == [0]
+    assert view.uncovered == []
+
+
+def test_fiction_uncertain_position_shows_nothing(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="fiction")
+    summary_repo.add_overview(
+        new_overview(book_id=BOOK, kind="fiction", through_sequence=3, content="cast")
+    )
+    set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    conn.execute(
+        "UPDATE chunks SET section_path = ? WHERE section_path = ?",
+        (json.dumps(["Chapter Two"]), json.dumps(["Ch 2"])),
+    )
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "fiction", **repos)
+    assert (view.entries, view.overview, view.uncovered, view.stale) == ([], None, [], [])
+    text = render_recap(view)
+    assert "Position uncertain (outline changed): Ch 2" in text
+    assert "through_sequence" in text and "reading position" in text
+    assert "Not yet summarized" not in text
+    # An explicit through still works.
+    assert len(build_view(BOOK, "fiction", through=3, **repos).entries) == 1
+
+
+def test_build_view_rejects_depth_below_one(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    with pytest.raises(ValueError, match="depth"):
+        build_view(BOOK, "nonfiction", depth=0, **_repos(book_repo, chunk_repo, summary_repo))
+
+
+def test_stale_unit_truncated_to_target(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 5)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 6, 6)
+    conn.execute("UPDATE chunks SET content = 'rewritten' WHERE sequence = 5")
+    view = build_view(BOOK, "nonfiction", through=5, **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.stale == [Unit(("Ch 2",), "Ch 2", 4, 5)]
+
+
+def test_untitled_entry_heading_not_doubled(book_repo, chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(10)])
+    save_section_summary(
+        BOOK,
+        "nonfiction",
+        [],
+        "Untitled (seq 0–9)",
+        0,
+        9,
+        "text",
+        chunk_repo=chunk_repo,
+        summary_repo=summary_repo,
+    )
+    text = render_recap(
+        build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    )
+    assert "### Untitled (seq 0–9)\n" in text
+
+
+def test_saved_position_ahead_of_through(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    for kind in ("nonfiction", "fiction"):
+        set_position(BOOK, kind, ["Ch 3"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    nonfiction = render_recap(build_view(BOOK, "nonfiction", through=3, **repos))
+    assert "Saved position (ahead of this recap): Ch 3" in nonfiction
+    fiction = render_recap(build_view(BOOK, "fiction", through=3, **repos))
+    assert "Ch 3" not in fiction and "Position" not in fiction

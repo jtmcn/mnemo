@@ -149,6 +149,8 @@ def build_view(
     chunk_repo: ChunkRepository,
     summary_repo: SummaryRepository,
 ) -> SummaryView:
+    if depth < 1:
+        raise ValueError("depth must be >= 1")
     book = book_repo.get(book_id)
     if book is None:
         raise LookupError(f"Book not found: {book_id}")
@@ -161,6 +163,12 @@ def build_view(
         if stored is not None:
             position = resolve_position(stored, ranges, last_sequence=last)
 
+    units = _tile(units_at_depth(ranges, depth), last)
+    if kind == "fiction" and through is None and position is not None and position.uncertain:
+        # Guessing a fiction target could spoil; the caller must say where they are.
+        return SummaryView(book, kind, through, None, [], position, [], [], len(units))
+
+    bounded = through is not None or (position is not None and not position.uncertain)
     if through is not None:
         target = through
     elif position is not None and position.through_sequence is not None:
@@ -168,10 +176,11 @@ def build_view(
     else:
         target = last
 
+    # Unbounded views keep summaries past the book's end so they still show as stale.
     entries = [
         SummaryEntry(s, _is_stale(s, chunk_repo))
         for s in summary_repo.latest_section_summaries(book_id, kind)
-        if through is None or s.start_sequence <= through
+        if not bounded or s.end_sequence <= target
     ]
     fresh: set[int] = set()
     spanned: set[int] = set()
@@ -181,7 +190,6 @@ def build_view(
         if not e.stale:
             fresh.update(seqs)
 
-    units = _tile(units_at_depth(ranges, depth), last)
     uncovered: list[Unit] = []
     stale: list[Unit] = []
     for unit in units:
@@ -191,7 +199,7 @@ def build_view(
         if all(s in fresh for s in window):
             continue
         if all(s in spanned for s in window):
-            stale.append(unit)
+            stale.append(_truncate(unit, target))
         else:
             uncovered.append(_truncate(unit, target))
 
@@ -217,11 +225,22 @@ def _unit_line(u: Unit) -> str:
     return f"- {u.label}" if not u.path else f"- {_span(u.label, u.start, u.end)}"
 
 
-def _position_line(p: ResolvedPosition) -> str:
+def _position_line(view: SummaryView) -> str | None:
+    p = view.position
+    if p is None:
+        return None
     where = p.section_path[-1] if p.section_path else None
     if p.uncertain:
-        return f"Position uncertain (outline changed): {where or 'unknown'}"
-    return f"Position: {where or f'seq {p.through_sequence}'}"
+        line = f"Position uncertain (outline changed): {where or 'unknown'}"
+        if view.kind == "fiction" and view.through is None:
+            line += ". Pass through_sequence or set the reading position to see the recap."
+        return line
+    label = where or f"seq {p.through_sequence}"
+    saved, through = p.through_sequence, view.through
+    if saved is not None and through is not None and through < saved:
+        # Naming a later fiction section would spoil the re-read.
+        return None if view.kind == "fiction" else f"Saved position (ahead of this recap): {label}"
+    return f"Position: {label}"
 
 
 def render_recap(view: SummaryView) -> str:
@@ -231,6 +250,8 @@ def render_recap(view: SummaryView) -> str:
     for e in view.entries:
         s = e.summary
         heading = _span(s.label, s.start_sequence, s.end_sequence)
+        if s.label.endswith(heading[len(s.label) :]):
+            heading = s.label
         if e.stale:
             heading += " — possibly stale"
         parts.append(f"### {heading}\n\n{s.content}")
@@ -238,8 +259,9 @@ def render_recap(view: SummaryView) -> str:
         parts.append("### Not yet summarized\n\n" + "\n".join(map(_unit_line, view.uncovered)))
     if view.stale:
         parts.append("### Stale\n\n" + "\n".join(map(_unit_line, view.stale)))
-    if view.position is not None:
-        parts.append(_position_line(view.position))
+    position_line = _position_line(view)
+    if position_line is not None:
+        parts.append(position_line)
     return "\n\n".join(parts) + "\n"
 
 
