@@ -7,12 +7,24 @@ Provides CRUD operations and search functionality for books and chunks:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import unicodedata
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from mnemo.models import Book, Chunk, ContentType
+
+
+@dataclass(frozen=True)
+class SectionRange:
+    """A leaf section's chunk sequence range."""
+
+    path: tuple[str, ...]
+    start: int
+    end: int
+    chunk_count: int
 
 
 class BookRepository:
@@ -486,6 +498,44 @@ class ChunkRepository:
             (book_id,),
         ).fetchall()
         return [json.loads(row["section_path"]) for row in rows]
+
+    def get_section_ranges(self, book_id: str) -> list[SectionRange]:
+        """Get one range per distinct leaf section path, in reading order."""
+        rows = self.conn.execute(
+            """
+            SELECT section_path, MIN(sequence) AS first_seq,
+                   MAX(sequence) AS last_seq, COUNT(*) AS n
+            FROM chunks
+            WHERE book_id = ? AND section_path != '[]'
+            GROUP BY section_path
+            ORDER BY first_seq
+            """,
+            (book_id,),
+        ).fetchall()
+        return [
+            SectionRange(
+                tuple(json.loads(r["section_path"])),
+                r["first_seq"],
+                r["last_seq"],
+                r["n"],
+            )
+            for r in rows
+        ]
+
+    def fingerprint_range(self, book_id: str, start: int, end: int) -> str | None:
+        """SHA-256 of chunk contents in sequence order; None if an endpoint is missing."""
+        rows = self.conn.execute(
+            """
+            SELECT sequence, content FROM chunks
+            WHERE book_id = ? AND sequence BETWEEN ? AND ?
+            ORDER BY sequence
+            """,
+            (book_id, start, end),
+        ).fetchall()
+        if not rows or rows[0]["sequence"] != start or rows[-1]["sequence"] != end:
+            return None
+        joined = "\x00".join(r["content"] for r in rows)
+        return hashlib.sha256(joined.encode()).hexdigest()
 
     # Common English stopwords that add noise to keyword search
     STOPWORDS = frozenset(

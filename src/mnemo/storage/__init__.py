@@ -8,10 +8,12 @@ Main exports:
 - get_db_path: Get default database path
 - BookRepository: CRUD operations for books
 - ChunkRepository: CRUD and search operations for chunks
+- SummaryRepository: stored section summaries, overviews and reading progress
 """
 
 from mnemo.storage.database import get_connection, get_db_path, init_db
-from mnemo.storage.repository import BookRepository, ChunkRepository
+from mnemo.storage.repository import BookRepository, ChunkRepository, SectionRange
+from mnemo.storage.summaries import SummaryRepository
 
 __all__ = [
     "init_db",
@@ -19,4 +21,6 @@ __all__ = [
     "get_db_path",
     "BookRepository",
     "ChunkRepository",
+    "SectionRange",
+    "SummaryRepository",
 ]
