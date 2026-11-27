@@ -16,6 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
 
+SummaryKind = Literal["fiction", "nonfiction", "reference"]
+
 
 class ContentType(StrEnum):
     """Classification of chunk content types.

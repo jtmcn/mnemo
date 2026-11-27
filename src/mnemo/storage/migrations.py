@@ -62,6 +62,45 @@ def _migration_008_add_chunk_lead_in(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chunks ADD COLUMN lead_in INTEGER NOT NULL DEFAULT 0")
 
 
+def _migration_009_add_summaries(conn: sqlite3.Connection) -> None:
+    """Add section_summaries, book_overviews and reading_progress tables."""
+    conn.executescript(
+        """
+CREATE TABLE IF NOT EXISTS section_summaries (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    label TEXT NOT NULL,
+    start_sequence INTEGER NOT NULL,
+    end_sequence INTEGER NOT NULL,
+    content_fingerprint TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_section_summaries_book ON section_summaries(book_id, kind);
+CREATE TABLE IF NOT EXISTS book_overviews (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    through_sequence INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_book_overviews_book ON book_overviews(book_id, kind);
+CREATE TABLE IF NOT EXISTS reading_progress (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    through_sequence INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reading_progress_book ON reading_progress(book_id, kind);
+"""
+    )
+
+
 # Ordered list of (version_number, migration_function)
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001_add_epub_path),
@@ -72,9 +111,10 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (6, _migration_006_add_collection),
     (7, _migration_007_add_content_hash),
     (8, _migration_008_add_chunk_lead_in),
+    (9, _migration_009_add_summaries),
 ]
 
-LATEST_VERSION: int = MIGRATIONS[-1][0]  # 8
+LATEST_VERSION: int = MIGRATIONS[-1][0]  # 9
 
 # --- Version helpers ---
 

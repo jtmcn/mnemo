@@ -165,25 +165,25 @@ class TestSchemaVersion:
         conn.close()
 
     def test_fresh_db_at_latest_version(self, db_path: Path):
-        """Fresh database should be stamped at version 8 after init_db."""
+        """Fresh database should be stamped at version 9 after init_db."""
         import sqlite3
 
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         assert row is not None
-        assert row[0] == 8
+        assert row[0] == 9
         conn.close()
 
     def test_versioned_db_idempotent(self, db_path: Path):
-        """Calling init_db twice should leave schema_version = 8 with exactly one row."""
+        """Calling init_db twice should leave schema_version = 9 with exactly one row."""
         import sqlite3
 
         init_db(db_path)
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 9
         count = conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
         assert count == 1
         conn.close()
@@ -221,7 +221,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 9
         conn.close()
 
     def test_partial_legacy_db_migrated(self, db_path: Path):
@@ -276,7 +276,7 @@ class TestSchemaVersion:
         assert "description" in columns
         assert "collection" in columns
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 9
         conn.close()
 
     def test_migration_005_copies_epub_path_to_file_path(self, db_path: Path):
@@ -341,7 +341,7 @@ class TestSchemaVersion:
         row = conn.execute("SELECT file_path FROM books WHERE id = 'abc123'").fetchone()
         assert row[0] == "/path/to/book.epub"
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 9
         conn.close()
 
 
@@ -449,7 +449,7 @@ class TestMigration008ChunkLeadIn:
 
         conn = sqlite3.connect(db_path)
         assert conn.execute("SELECT lead_in FROM chunks").fetchall() == [(0,)]
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 8
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 9
         conn.close()
 
     def test_lead_in_round_trips(
@@ -1602,3 +1602,63 @@ class TestBookRepositoryCollection:
         """list_by_collection returns empty list for unknown collection."""
         result = book_repo.list_by_collection("Nonexistent")
         assert result == []
+
+
+SUMMARY_TABLES = ("section_summaries", "book_overviews", "reading_progress")
+SUMMARY_INDEXES = (
+    "idx_section_summaries_book",
+    "idx_book_overviews_book",
+    "idx_reading_progress_book",
+)
+
+
+def _summary_schema(db: Path) -> dict[str, str]:
+    conn = get_connection(db)
+    try:
+        names = SUMMARY_TABLES + SUMMARY_INDEXES
+        rows = conn.execute(
+            f"SELECT name, sql FROM sqlite_master WHERE name IN ({','.join('?' * len(names))})",
+            names,
+        ).fetchall()
+        return {r["name"]: " ".join(r["sql"].split()) for r in rows}
+    finally:
+        conn.close()
+
+
+class TestSummarySchema:
+    def test_fresh_db_has_summary_tables(self, tmp_path: Path) -> None:
+        db = tmp_path / "fresh.db"
+        init_db(db)
+        assert set(_summary_schema(db)) == set(SUMMARY_TABLES + SUMMARY_INDEXES)
+        conn = get_connection(db)
+        try:
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 9
+        finally:
+            conn.close()
+
+    def test_v8_db_migrates_to_same_summary_schema(self, tmp_path: Path) -> None:
+        fresh = tmp_path / "fresh.db"
+        init_db(fresh)
+        old = tmp_path / "old.db"
+        init_db(old)
+        conn = get_connection(old)
+        try:
+            for table in SUMMARY_TABLES:
+                conn.execute(f"DROP TABLE {table}")
+            conn.execute("UPDATE schema_version SET version = 8")
+            conn.commit()
+        finally:
+            conn.close()
+        assert _summary_schema(old) == {}
+        init_db(old)
+        assert _summary_schema(old) == _summary_schema(fresh)
+
+    def test_summary_tables_have_no_foreign_keys(self, tmp_path: Path) -> None:
+        db = tmp_path / "fresh.db"
+        init_db(db)
+        conn = get_connection(db)
+        try:
+            for table in SUMMARY_TABLES:
+                assert conn.execute(f"PRAGMA foreign_key_list({table})").fetchall() == []
+        finally:
+            conn.close()
