@@ -21,6 +21,7 @@ import pytest
 
 from mnemo.models import Book, Chunk, ContentType
 from mnemo.storage.database import get_connection, init_db
+from mnemo.storage.migrations import _migration_009_add_summaries
 from mnemo.storage.repository import BookRepository, ChunkRepository
 
 
@@ -1627,6 +1628,7 @@ def _summary_schema(db: Path) -> dict[str, str]:
 
 class TestSummarySchema:
     def test_fresh_db_has_summary_tables(self, tmp_path: Path) -> None:
+        """A fresh DB has the summary tables and indexes at schema version 9."""
         db = tmp_path / "fresh.db"
         init_db(db)
         assert set(_summary_schema(db)) == set(SUMMARY_TABLES + SUMMARY_INDEXES)
@@ -1637,6 +1639,7 @@ class TestSummarySchema:
             conn.close()
 
     def test_v8_db_migrates_to_same_summary_schema(self, tmp_path: Path) -> None:
+        """Migration 009's own DDL must produce the same schema as a fresh DB."""
         fresh = tmp_path / "fresh.db"
         init_db(fresh)
         old = tmp_path / "old.db"
@@ -1645,15 +1648,17 @@ class TestSummarySchema:
         try:
             for table in SUMMARY_TABLES:
                 conn.execute(f"DROP TABLE {table}")
-            conn.execute("UPDATE schema_version SET version = 8")
+            conn.commit()
+            assert _summary_schema(old) == {}
+            # Direct call: init_db would recreate the tables from _SCHEMA_SQL first.
+            _migration_009_add_summaries(conn)
             conn.commit()
         finally:
             conn.close()
-        assert _summary_schema(old) == {}
-        init_db(old)
         assert _summary_schema(old) == _summary_schema(fresh)
 
     def test_summary_tables_have_no_foreign_keys(self, tmp_path: Path) -> None:
+        """Summary tables carry no REFERENCES clause."""
         db = tmp_path / "fresh.db"
         init_db(db)
         conn = get_connection(db)
