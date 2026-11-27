@@ -110,20 +110,29 @@ def _get_book_structure_impl(
         if not rows:
             return f"## {book.title}\n\nNo sections found."
 
-        # Fold each leaf range into every prefix so a node covers its descendants.
-        nodes: dict[tuple[str, ...], tuple[int, int, int]] = {}
-        for r in rows:
-            for depth in range(1, len(r.path) + 1):
-                key = r.path[:depth]
-                lo, hi, n = nodes.get(key, (r.start, r.end, 0))
-                nodes[key] = (min(lo, r.start), max(hi, r.end), n + r.chunk_count)
-
-        lines = [f"## {book.title}", ""]
+        # One node per contiguous run of a prefix: a repeated heading is a new node.
+        node_at: list[list[list[int]]] = []  # per range: [start, end, chunks] per depth
         previous: tuple[str, ...] = ()
+        open_nodes: list[list[int]] = []
         for r in rows:
             sp = r.path
-            if not sp:
-                continue
+            shared = 0
+            while shared < min(len(sp), len(previous)) and sp[shared] == previous[shared]:
+                shared += 1
+            open_nodes = open_nodes[:shared]
+            for _ in range(shared, len(sp)):
+                node = [r.start, r.end, 0]
+                open_nodes.append(node)
+            for node in open_nodes:
+                node[1] = max(node[1], r.end)
+                node[2] += r.chunk_count
+            node_at.append(list(open_nodes))
+            previous = sp
+
+        lines = [f"## {book.title}", ""]
+        previous = ()
+        for r, depth_nodes in zip(rows, node_at, strict=True):
+            sp = r.path
             # Print the ancestors this path doesn't share with the last one: a
             # chapter whose text all sits in subsections has no row of its own.
             shared = 0
@@ -131,7 +140,7 @@ def _get_book_structure_impl(
                 shared += 1
             shared = min(shared, len(sp) - 1)
             for depth in range(shared, len(sp)):
-                lo, hi, n = nodes[sp[: depth + 1]]
+                lo, hi, n = depth_nodes[depth]
                 lines.append(f"{'  ' * depth}- {sp[depth]} (seq {lo}\u2013{hi}, {n} chunks)")
             previous = sp
 

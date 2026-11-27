@@ -75,6 +75,15 @@ def test_section_ranges_in_reading_order(chunk_repo: ChunkRepository) -> None:
     ]
 
 
+def test_section_ranges_split_repeated_path_into_runs(chunk_repo: ChunkRepository) -> None:
+    chunk_repo.add_many([_chunk(0, ["A"]), _chunk(1, ["A"]), _chunk(2, ["B"]), _chunk(3, ["A"])])
+    assert chunk_repo.get_section_ranges(BOOK) == [
+        SectionRange(("A",), 0, 1, 2),
+        SectionRange(("B",), 2, 2, 1),
+        SectionRange(("A",), 3, 3, 1),
+    ]
+
+
 def test_fingerprint_changes_with_content_and_none_when_missing(
     conn, chunk_repo: ChunkRepository
 ) -> None:

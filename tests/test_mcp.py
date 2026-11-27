@@ -2068,20 +2068,16 @@ class TestGetBookStructure:
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
-        expected = [
-            "- Overview",
-            "- Ontology",
-            "- Vocabularies",
-            "  - Data catalogs",
-            "  - Discovery",
-            "    - Data catalogs",
-            "- Ontology",
-            "  - Before we get started",
+        assert result.splitlines()[2:] == [
+            "- Overview (seq 0\u20130, 1 chunks)",
+            "- Ontology (seq 1\u20131, 1 chunks)",
+            "- Vocabularies (seq 2\u20133, 2 chunks)",
+            "  - Data catalogs (seq 2\u20132, 1 chunks)",
+            "  - Discovery (seq 3\u20133, 1 chunks)",
+            "    - Data catalogs (seq 3\u20133, 1 chunks)",
+            "- Ontology (seq 4\u20134, 1 chunks)",
+            "  - Before we get started (seq 4\u20134, 1 chunks)",
         ]
-        lines = result.splitlines()[2:]
-        assert len(lines) == len(expected)
-        for line, want in zip(lines, expected, strict=True):
-            assert line.startswith(want + " (seq ")
 
     def test_book_structure_header_contains_title(self):
         """Output starts with '## {book.title}'."""

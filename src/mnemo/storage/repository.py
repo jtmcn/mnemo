@@ -479,27 +479,25 @@ class ChunkRepository:
         return count
 
     def get_section_ranges(self, book_id: str) -> list[SectionRange]:
-        """Get one range per distinct leaf section path, in reading order."""
+        """Get contiguous runs of one leaf section path, in reading order."""
         rows = self.conn.execute(
             """
-            SELECT section_path, MIN(sequence) AS first_seq,
-                   MAX(sequence) AS last_seq, COUNT(*) AS n
-            FROM chunks
+            SELECT section_path, sequence FROM chunks
             WHERE book_id = ? AND section_path != '[]'
-            GROUP BY section_path
-            ORDER BY first_seq
+            ORDER BY sequence
             """,
             (book_id,),
         ).fetchall()
-        return [
-            SectionRange(
-                tuple(json.loads(r["section_path"])),
-                r["first_seq"],
-                r["last_seq"],
-                r["n"],
-            )
-            for r in rows
-        ]
+        ranges: list[SectionRange] = []
+        for r in rows:
+            path = tuple(json.loads(r["section_path"]))
+            seq = r["sequence"]
+            if ranges and ranges[-1].path == path:
+                last = ranges[-1]
+                ranges[-1] = SectionRange(path, last.start, seq, last.chunk_count + 1)
+            else:
+                ranges.append(SectionRange(path, seq, seq, 1))
+        return ranges
 
     def fingerprint_range(self, book_id: str, start: int, end: int) -> str | None:
         """SHA-256 of chunk contents in sequence order; None if an endpoint is missing."""
