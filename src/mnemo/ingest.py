@@ -15,7 +15,13 @@ from typing import Literal
 from mnemo.chunking import Chunker, ChunkerConfig
 from mnemo.models import Book, is_boilerplate_section
 from mnemo.parsing import ContentBlock
-from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+from mnemo.storage import (
+    BookRepository,
+    ChunkRepository,
+    SummaryRepository,
+    get_connection,
+    init_db,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,8 +188,11 @@ def store_book(
     try:
         book_repo = BookRepository(conn)
         chunk_repo = ChunkRepository(conn)
+        summary_repo = SummaryRepository(conn)
         for stale_id in replaces:
             book_repo.delete(stale_id, commit=False)
+            # Summaries have no FK; move them in the same transaction.
+            summary_repo.repoint(stale_id, book.id, commit=False)
         book_repo.add(book, commit=False)
         chunk_repo.add_many(chunks, commit=False)
         conn.commit()
@@ -232,7 +241,8 @@ def remove_book(
     conn = get_connection(db_path)
     book_repo = BookRepository(conn)
 
-    result = book_repo.delete(book_id)
+    result = book_repo.delete(book_id, commit=False)
+    SummaryRepository(conn).delete_book(book_id, commit=False)
     conn.commit()
     conn.close()
 
