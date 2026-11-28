@@ -1122,6 +1122,35 @@ class TestSummaryCli:
         assert result.exit_code == 1
         assert "fiction" in result.output
 
+    def test_summary_export_through(self, tmp_path) -> None:
+        self._save()
+        out = tmp_path / "recap.md"
+        args = ["summary", "export", "abc123", "--kind", "nonfiction", "--through", "1"]
+        result = runner.invoke(app, [*args, "-o", str(out)])
+        assert result.exit_code == 0
+        # Ch 1 runs to seq 3, so a recap through seq 1 leaves it out.
+        assert "Paul [sic] flees." not in out.read_text()
+
+    def test_summary_export_uncertain_fiction_position_exits_1(self, tmp_path) -> None:
+        self.summary_repo.add_position(
+            self.new_position(
+                book_id="abc123", kind="fiction", section_path=("Gone",), through_sequence=1
+            )
+        )
+        out = tmp_path / "recap.md"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "fiction", "-o", str(out)]
+        )
+        assert result.exit_code == 1
+        assert "Position uncertain" in result.stderr
+        assert result.stdout == ""
+        assert not out.exists()
+
+    def test_summary_show_error_goes_to_stderr(self) -> None:
+        result = runner.invoke(app, ["summary", "show", "nope00", "--kind", "nonfiction"])
+        assert result.exit_code == 1
+        assert "nope00" in result.stderr and result.stdout == ""
+
     def test_reading_json_lists_positions(self) -> None:
         self.summary_repo.add_position(
             self.new_position(
@@ -1134,6 +1163,7 @@ class TestSummaryCli:
         assert rows[0]["book_id"] == "abc123"
         assert rows[0]["kind"] == "fiction"
         assert rows[0]["label"] == "Ch 1"
+        assert rows[0]["summarized_kinds"] == []
 
     def test_reading_table(self) -> None:
         self.summary_repo.add_position(

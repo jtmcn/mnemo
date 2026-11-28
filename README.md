@@ -174,8 +174,8 @@ mnemo reading                         # reading positions and reference maps
 mnemo serve                           # MCP server over STDIO (blocks)
 ```
 
-Every command except `export` and `serve` takes `--json`; `mnemo <command> --help`
-has the full flag list. `mnemo migrate-cosine` moves an older vector collection from
+Every command except `export`, `summary show`, `summary export` and `serve` takes
+`--json`; `mnemo <command> --help` has the full flag list. `mnemo migrate-cosine` moves an older vector collection from
 L2 to cosine distance without re-embedding, and is idempotent.
 
 ## Use from Claude

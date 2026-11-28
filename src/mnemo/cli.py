@@ -46,6 +46,7 @@ app = typer.Typer(
 )
 
 console = Console()
+err_console = Console(stderr=True)
 
 
 @app.command()
@@ -758,7 +759,7 @@ _KINDS = ("fiction", "nonfiction", "reference")
 
 
 def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str:
-    """Render the recap markdown, exiting 1 on bad kind, unknown book or bad depth."""
+    """Render the recap markdown, exiting 1 on bad input or an uncertain fiction position."""
     from typing import cast
 
     from mnemo.models import SummaryKind
@@ -767,7 +768,7 @@ def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str
     from mnemo.storage.summaries import SummaryRepository
 
     if kind not in _KINDS:
-        console.print(f"[red]Invalid kind:[/red] {escape(kind)} (use {', '.join(_KINDS)})")
+        err_console.print(f"[red]Invalid kind:[/red] {escape(kind)} (use {', '.join(_KINDS)})")
         raise typer.Exit(1)
     init_db()
     conn = get_connection()
@@ -782,10 +783,18 @@ def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str
             summary_repo=SummaryRepository(conn),
         )
     except (LookupError, ValueError) as e:
-        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        err_console.print(f"[red]Error:[/red] {escape(str(e))}")
         raise typer.Exit(1) from e
     finally:
         conn.close()
+    p = view.position
+    if kind == "fiction" and through is None and p is not None and p.uncertain:
+        where = " > ".join(p.section_path) or "unknown"
+        err_console.print(
+            f"[red]Position uncertain (outline changed):[/red] {escape(where)}. "
+            "Pass --through or set the reading position."
+        )
+        raise typer.Exit(1)
     return render_recap(view)
 
 
@@ -808,9 +817,10 @@ def summary_export(
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Write to PATH instead of stdout")
     ] = None,
+    through: Annotated[int | None, typer.Option(help="Recap through this chunk sequence")] = None,
 ) -> None:
     """Export the stored recap as markdown."""
-    text = _recap_text(book_id, kind, 1, None)
+    text = _recap_text(book_id, kind, 1, through)
     if output is None:
         print(text)
         return
@@ -848,7 +858,7 @@ def reading(
         console.print("[dim]Nothing in progress.[/dim]")
         return
     table = Table()
-    for col in ("Book", "Kind", "At", "Percent", "Last activity"):
+    for col in ("Book", "Kind", "At", "Percent", "Summaries", "Last activity"):
         table.add_column(col)
     for r in rows:
         pct = f"{r.percent:.0%}" if r.percent is not None else "-"
@@ -857,6 +867,7 @@ def reading(
             r.kind,
             escape(r.label),
             pct,
+            ", ".join(r.summarized_kinds) or "-",
             r.last_activity.strftime("%Y-%m-%d %H:%M"),
         )
     console.print(table)

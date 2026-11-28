@@ -141,7 +141,8 @@ def _get_book_structure_impl(
             shared = min(shared, len(sp) - 1)
             for depth in range(shared, len(sp)):
                 lo, hi, n = depth_nodes[depth]
-                lines.append(f"{'  ' * depth}- {sp[depth]} (seq {lo}\u2013{hi}, {n} chunks)")
+                noun = "chunk" if n == 1 else "chunks"
+                lines.append(f"{'  ' * depth}- {sp[depth]} (seq {lo}\u2013{hi}, {n} {noun})")
             previous = sp
 
         return "\n".join(lines)
