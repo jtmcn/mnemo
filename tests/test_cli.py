@@ -1037,3 +1037,110 @@ class TestReindexPartial:
         assert result.exit_code == 1, "a run that embedded nothing must not exit 0"
         assert "PARTIAL" in result.stdout
         assert "without embeddings" in _plain(result.stdout)
+
+
+class TestSummaryCli:
+    """Tests for `mnemo summary` and `mnemo reading`."""
+
+    @pytest.fixture(autouse=True)
+    def home_db(self, tmp_path, monkeypatch):
+        from mnemo.models import Chunk
+        from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+        from mnemo.storage.summaries import SummaryRepository, new_position
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        init_db()
+        conn = get_connection()
+        BookRepository(conn).add(Book(id="abc123", title="Dune", file_hash="a" * 64))
+        ChunkRepository(conn).add_many(
+            [
+                Chunk(
+                    book_id="abc123",
+                    content=f"c{i}",
+                    token_count=5,
+                    section_path=["Ch 1"],
+                    sequence=i,
+                )
+                for i in range(4)
+            ]
+        )
+        self.summary_repo = SummaryRepository(conn)
+        self.new_position = new_position
+        yield
+        conn.close()
+
+    def _save(self, content: str = "Paul [sic] flees.") -> None:
+        from mnemo.storage.summaries import new_section_summary
+
+        self.summary_repo.add_section_summary(
+            new_section_summary(
+                book_id="abc123",
+                kind="nonfiction",
+                section_path=("Ch 1",),
+                label="Ch 1",
+                start_sequence=0,
+                end_sequence=3,
+                content_fingerprint="fp",
+                content=content,
+            )
+        )
+
+    def test_summary_show_prints_recap(self) -> None:
+        self._save()
+        result = runner.invoke(app, ["summary", "show", "abc123", "--kind", "nonfiction"])
+        assert result.exit_code == 0
+        assert "Paul [sic] flees." in result.stdout
+
+    def test_summary_export_writes_file(self, tmp_path) -> None:
+        self._save()
+        out = tmp_path / "recap.md"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "nonfiction", "-o", str(out)]
+        )
+        assert result.exit_code == 0
+        assert "Paul [sic] flees." in out.read_text()
+
+    def test_summary_export_stdout(self) -> None:
+        self._save()
+        result = runner.invoke(app, ["summary", "export", "abc123", "--kind", "nonfiction"])
+        assert result.exit_code == 0
+        assert "Paul [sic] flees." in result.stdout
+
+    def test_summary_show_unknown_book_exits_1(self) -> None:
+        result = runner.invoke(app, ["summary", "show", "nope00", "--kind", "nonfiction"])
+        assert result.exit_code == 1
+        assert "nope00" in result.output
+
+    def test_summary_show_bad_depth_exits_1(self) -> None:
+        result = runner.invoke(
+            app, ["summary", "show", "abc123", "--kind", "nonfiction", "--depth", "0"]
+        )
+        assert result.exit_code == 1
+
+    def test_summary_show_bad_kind_exits_1(self) -> None:
+        result = runner.invoke(app, ["summary", "show", "abc123", "--kind", "poetry"])
+        assert result.exit_code == 1
+        assert "fiction" in result.output
+
+    def test_reading_json_lists_positions(self) -> None:
+        self.summary_repo.add_position(
+            self.new_position(
+                book_id="abc123", kind="fiction", section_path=("Ch 1",), through_sequence=1
+            )
+        )
+        result = runner.invoke(app, ["reading", "--json"])
+        assert result.exit_code == 0
+        rows = json.loads(result.stdout)
+        assert rows[0]["book_id"] == "abc123"
+        assert rows[0]["kind"] == "fiction"
+        assert rows[0]["label"] == "Ch 1"
+
+    def test_reading_table(self) -> None:
+        self.summary_repo.add_position(
+            self.new_position(
+                book_id="abc123", kind="fiction", section_path=("Ch 1",), through_sequence=1
+            )
+        )
+        result = runner.invoke(app, ["reading"])
+        assert result.exit_code == 0
+        assert "Dune" in result.stdout

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import shlex
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -748,6 +749,117 @@ def restore(
         else:
             console.print(f"[red]Restore failed: {escape(str(e))}[/red]")
         raise typer.Exit(1) from e
+
+
+summary_app = typer.Typer(help="Stored book summaries", no_args_is_help=True)
+app.add_typer(summary_app, name="summary")
+
+_KINDS = ("fiction", "nonfiction", "reference")
+
+
+def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str:
+    """Render the recap markdown, exiting 1 on bad kind, unknown book or bad depth."""
+    from typing import cast
+
+    from mnemo.models import SummaryKind
+    from mnemo.services.summary_service import build_view, render_recap
+    from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+    from mnemo.storage.summaries import SummaryRepository
+
+    if kind not in _KINDS:
+        console.print(f"[red]Invalid kind:[/red] {escape(kind)} (use {', '.join(_KINDS)})")
+        raise typer.Exit(1)
+    init_db()
+    conn = get_connection()
+    try:
+        view = build_view(
+            book_id,
+            cast(SummaryKind, kind),
+            depth=depth,
+            through=through,
+            book_repo=BookRepository(conn),
+            chunk_repo=ChunkRepository(conn),
+            summary_repo=SummaryRepository(conn),
+        )
+    except (LookupError, ValueError) as e:
+        console.print(f"[red]Error:[/red] {escape(str(e))}")
+        raise typer.Exit(1) from e
+    finally:
+        conn.close()
+    return render_recap(view)
+
+
+@summary_app.command("show")
+def summary_show(
+    book_id: Annotated[str, typer.Argument(help="6-character book ID")],
+    kind: Annotated[str, typer.Option("--kind", help="fiction, nonfiction or reference")],
+    through: Annotated[int | None, typer.Option(help="Recap through this chunk sequence")] = None,
+    depth: Annotated[int, typer.Option(help="Section depth for coverage units")] = 1,
+) -> None:
+    """Print the stored recap for a book."""
+    # Plain print: the recap is markdown and "[" must not be parsed as Rich markup.
+    print(_recap_text(book_id, kind, depth, through))
+
+
+@summary_app.command("export")
+def summary_export(
+    book_id: Annotated[str, typer.Argument(help="6-character book ID")],
+    kind: Annotated[str, typer.Option("--kind", help="fiction, nonfiction or reference")],
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write to PATH instead of stdout")
+    ] = None,
+) -> None:
+    """Export the stored recap as markdown."""
+    text = _recap_text(book_id, kind, 1, None)
+    if output is None:
+        print(text)
+        return
+    output.write_text(text + "\n", encoding="utf-8")
+    console.print(f"[green]Wrote:[/green] {escape(str(output))}")
+
+
+@app.command()
+def reading(
+    json_output: Annotated[bool, typer.Option("--json", help="Output as JSON")] = False,
+) -> None:
+    """Show reading positions and reference maps across the library."""
+    from mnemo.services.summary_service import reading_list
+    from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+    from mnemo.storage.summaries import SummaryRepository
+
+    init_db()
+    conn = get_connection()
+    try:
+        rows = reading_list(
+            book_repo=BookRepository(conn),
+            chunk_repo=ChunkRepository(conn),
+            summary_repo=SummaryRepository(conn),
+        )
+    finally:
+        conn.close()
+
+    if json_output:
+        print(
+            json.dumps([{**asdict(r), "last_activity": r.last_activity.isoformat()} for r in rows])
+        )
+        return
+
+    if not rows:
+        console.print("[dim]Nothing in progress.[/dim]")
+        return
+    table = Table()
+    for col in ("Book", "Kind", "At", "Percent", "Last activity"):
+        table.add_column(col)
+    for r in rows:
+        pct = f"{r.percent:.0%}" if r.percent is not None else "-"
+        table.add_row(
+            f"{escape(r.title)} ({r.book_id})",
+            r.kind,
+            escape(r.label),
+            pct,
+            r.last_activity.strftime("%Y-%m-%d %H:%M"),
+        )
+    console.print(table)
 
 
 @app.command()
