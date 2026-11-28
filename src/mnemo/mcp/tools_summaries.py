@@ -146,7 +146,7 @@ def _set_reading_position_impl(
         )
     except (ValueError, LookupError) as e:
         return f"Error: {e}"
-    where = p.section_path[-1] if p.section_path else f"seq {p.through_sequence}"
+    where = " > ".join(p.section_path) if p.section_path else f"seq {p.through_sequence}"
     return f"Reading position set to {where} (through seq {p.through_sequence}) in {book_id}"
 
 
@@ -170,8 +170,8 @@ def _list_reading_impl(
     if not rows:
         return "No books in progress."
     lines = [
-        "| Book | ID | Kind | Position | Progress | Last activity |",
-        "|---|---|---|---|---|---|",
+        "| Book | ID | Kind | Position | Progress | Summaries | Last activity |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         progress = f"{r.percent:.0%}" if r.percent is not None else "—"
@@ -179,7 +179,7 @@ def _list_reading_impl(
         title, label = r.title.replace("|", "\\|"), r.label.replace("|", "\\|")
         lines.append(
             f"| {title} | {r.book_id} | {r.kind} | {label} | {progress} "
-            f"| {r.last_activity:%Y-%m-%d %H:%M} |"
+            f"| {', '.join(r.summarized_kinds) or '—'} | {r.last_activity:%Y-%m-%d %H:%M} |"
         )
     return "\n".join(lines)
 
@@ -323,7 +323,8 @@ def get_summaries(
     happened", "where was I") and before summarizing new sections, so you
     only write what is missing. For fiction, the recap stops at the saved
     reading position (see set_reading_position) so it never spoils what the
-    user has not read.
+    user has not read; with no saved position and no through_sequence it
+    omits the unsummarized list, so ask the reader where they are first.
 
     Returns markdown with the overview, section summaries (marked "possibly
     stale" if the book text changed), sections not yet summarized, and the
@@ -375,8 +376,9 @@ def set_reading_position(
         kind: "fiction" or "nonfiction"
         section_path: Heading path of the last section finished, from
             get_book_structure, e.g. ["Part I", "Ch 5"]
-        through_sequence: Last chunk sequence read. Only needed when section_path
-            is empty (books without headings).
+        through_sequence: Last chunk sequence read. Needed when section_path is
+            empty (books without headings), or when the heading appears more
+            than once in the outline: pass a seq inside the run you mean.
     """
     return _set_reading_position_impl(
         book_id,
@@ -400,7 +402,8 @@ def list_reading() -> str:
     """List books the user is partway through and reference books being mapped.
 
     Use this when the user asks what they are reading or where they left off,
-    to find the book_id before calling get_summaries.
+    to find the book_id before calling get_summaries. The Summaries column
+    lists the kinds with stored summaries for each book.
 
     Returns a markdown table, "No books in progress.", or an error message
     starting with "Error:".

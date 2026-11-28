@@ -52,6 +52,7 @@ class SummaryView:
     kind: SummaryKind
     through: int | None
     overview: BookOverview | None
+    overview_stale: bool
     entries: list[SummaryEntry]
     position: ResolvedPosition | None
     uncovered: list[Unit]
@@ -69,6 +70,7 @@ class ReadingRow:
     mapped: int | None
     total: int | None
     last_activity: datetime
+    summarized_kinds: tuple[SummaryKind, ...]
 
 
 def units_at_depth(ranges: list[SectionRange], depth: int) -> list[Unit]:
@@ -122,6 +124,20 @@ def _last_sequence(chunk_repo: ChunkRepository, book_id: str) -> int:
     return chunk_repo.count_by_book(book_id) - 1
 
 
+def _section_runs(ranges: list[SectionRange], path: tuple[str, ...]) -> list[Unit]:
+    """Contiguous runs of the section at `path`; a heading can repeat in the outline."""
+    return [u for u in units_at_depth(ranges, len(path)) if u.path == path]
+
+
+def _nearest(runs: list[Unit], seq: int) -> Unit:
+    # Ties go to the earlier run, which can't overshoot a fiction reader.
+    return min(runs, key=lambda u: (abs(u.end - seq), u.end))
+
+
+def _run_list(runs: list[Unit]) -> str:
+    return ", ".join(f"seq {u.start}–{u.end}" for u in runs)
+
+
 def resolve_position(
     p: ReadingPosition, ranges: list[SectionRange], *, last_sequence: int | None = None
 ) -> ResolvedPosition:
@@ -133,11 +149,77 @@ def resolve_position(
         if last_sequence is not None and p.through_sequence > last_sequence:
             return ResolvedPosition((), None, True)
         return ResolvedPosition((), p.through_sequence, False)
-    n = len(p.section_path)
-    ends = [r.end for r in ranges if r.path[:n] == p.section_path]
-    if not ends:
+    runs = _section_runs(ranges, p.section_path)
+    if not runs:
         return ResolvedPosition(p.section_path, None, True)
-    return ResolvedPosition(p.section_path, max(ends), False)
+    return ResolvedPosition(p.section_path, _nearest(runs, p.through_sequence).end, False)
+
+
+def _same_section(stale: SectionSummary, fresh: SectionSummary, ranges: list[SectionRange]) -> bool:
+    """Whether `fresh` redoes `stale`'s section, not just another part of it."""
+    if not stale.section_path or fresh.section_path != stale.section_path:
+        return False
+    if fresh.start_sequence <= stale.end_sequence and stale.start_sequence <= fresh.end_sequence:
+        return True
+    runs = _section_runs(ranges, stale.section_path)
+    if not runs:
+        return False
+    run = _nearest(runs, stale.end_sequence)
+    return fresh.start_sequence <= run.start and fresh.end_sequence >= run.end
+
+
+def _drop_superseded(entries: list[SummaryEntry], ranges: list[SectionRange]) -> list[SummaryEntry]:
+    """Drop stale entries redone since: after a re-chunk the redo has a new range key."""
+    fresh = [e.summary for e in entries if not e.stale]
+
+    def superseded(s: SectionSummary) -> bool:
+        return any(
+            f.created_at > s.created_at
+            and (
+                _same_section(s, f, ranges)
+                or (f.start_sequence <= s.start_sequence and f.end_sequence >= s.end_sequence)
+            )
+            for f in fresh
+        )
+
+    return [e for e in entries if not (e.stale and superseded(e.summary))]
+
+
+def _bounded_end(e: SummaryEntry, ranges: list[SectionRange], *, fiction: bool) -> int | None:
+    """Where an entry ends for a bounded view; None hides it.
+
+    A stale entry's stored range may predate a re-chunk, so follow its heading.
+    """
+    s = e.summary
+    if not e.stale or not s.section_path:
+        return s.end_sequence
+    runs = _section_runs(ranges, s.section_path)
+    if not runs:
+        return None if fiction else s.end_sequence
+    run = _nearest(runs, s.end_sequence)
+    # Outside fiction, a partial summary still inside its section keeps its own end.
+    if not fiction and run.start <= s.start_sequence and s.end_sequence <= run.end:
+        return s.end_sequence
+    return run.end
+
+
+def _pick_overview(
+    book_id: str,
+    kind: SummaryKind,
+    target: int,
+    *,
+    strict: bool,
+    chunk_repo: ChunkRepository,
+    summary_repo: SummaryRepository,
+) -> tuple[BookOverview | None, bool]:
+    """Newest overview within `target` and whether it's possibly stale; strict skips stale."""
+    for o in summary_repo.overviews(book_id, kind, through=target):
+        current = chunk_repo.fingerprint_range(book_id, o.through_sequence, o.through_sequence)
+        if current == o.through_fingerprint:
+            return o, False
+        if not strict:
+            return o, True
+    return None, False
 
 
 def build_view(
@@ -167,7 +249,7 @@ def build_view(
     units = _tile(units_at_depth(ranges, depth), last)
     if kind == "fiction" and through is None and position is not None and position.uncertain:
         # Guessing a fiction target could spoil; the caller must say where they are.
-        return SummaryView(book, kind, through, None, [], position, [], [], len(units))
+        return SummaryView(book, kind, through, None, False, [], position, [], [], len(units))
 
     bounded = through is not None or (position is not None and not position.uncertain)
     if through is not None:
@@ -177,12 +259,19 @@ def build_view(
     else:
         target = last
 
+    judged = _drop_superseded(
+        [
+            SummaryEntry(s, _is_stale(s, chunk_repo))
+            for s in summary_repo.latest_section_summaries(book_id, kind)
+        ],
+        ranges,
+    )
     # Unbounded views keep summaries past the book's end so they still show as stale.
-    entries = [
-        SummaryEntry(s, _is_stale(s, chunk_repo))
-        for s in summary_repo.latest_section_summaries(book_id, kind)
-        if not bounded or s.end_sequence <= target
-    ]
+    entries: list[SummaryEntry] = []
+    for e in judged:
+        end = _bounded_end(e, ranges, fiction=kind == "fiction") if bounded else None
+        if not bounded or (end is not None and end <= target):
+            entries.append(e)
     fresh: set[int] = set()
     spanned: set[int] = set()
     for e in entries:
@@ -203,12 +292,24 @@ def build_view(
             stale.append(_truncate(unit, target))
         else:
             uncovered.append(_truncate(unit, target))
+    if kind == "fiction" and not bounded and position is None:
+        # With no reader point, chapter titles past it could spoil.
+        uncovered = []
 
+    overview, overview_stale = _pick_overview(
+        book_id,
+        kind,
+        target,
+        strict=kind == "fiction" and bounded,
+        chunk_repo=chunk_repo,
+        summary_repo=summary_repo,
+    )
     return SummaryView(
         book=book,
         kind=kind,
         through=through,
-        overview=summary_repo.latest_overview(book_id, kind, through=target),
+        overview=overview,
+        overview_stale=overview_stale,
         entries=entries,
         position=position,
         uncovered=uncovered,
@@ -250,12 +351,12 @@ def render_recap(view: SummaryView) -> str:
     parts = [f"## {view.book.title} — {view.kind} recap"]
     if view.overview is not None:
         o = view.overview
-        parts.append(f"### Overview (through seq {o.through_sequence})\n\n{o.content}")
+        note = " — possibly stale" if view.overview_stale else ""
+        parts.append(f"### Overview (through seq {o.through_sequence}){note}\n\n{o.content}")
     for e in view.entries:
         s = e.summary
-        heading = _span(s.label, s.start_sequence, s.end_sequence)
-        if s.label.endswith(heading[len(s.label) :]):
-            heading = s.label
+        a, b = s.start_sequence, s.end_sequence
+        heading = s.label if s.label.endswith(f"(seq {a}–{b})") else _span(s.label, a, b)
         if e.stale:
             heading += " — possibly stale"
         parts.append(f"### {heading}\n\n{s.content}")
@@ -321,10 +422,15 @@ def save_overview(
     _check_kind(kind)
     if not content.strip():
         raise ValueError("Overview content is blank")
-    if chunk_repo.fingerprint_range(book_id, through_sequence, through_sequence) is None:
+    fingerprint = chunk_repo.fingerprint_range(book_id, through_sequence, through_sequence)
+    if fingerprint is None:
         raise ValueError(f"Sequence {through_sequence} is not in book {book_id}")
     overview = new_overview(
-        book_id=book_id, kind=kind, through_sequence=through_sequence, content=content
+        book_id=book_id,
+        kind=kind,
+        through_sequence=through_sequence,
+        through_fingerprint=fingerprint,
+        content=content,
     )
     summary_repo.add_overview(overview)
     return overview
@@ -341,7 +447,8 @@ def set_position(
 ) -> ReadingPosition:
     """Save a reading position.
 
-    A non-empty path wins over `through_sequence`; an empty path (headingless
+    A non-empty path saves the end of its section; if the heading repeats,
+    `through_sequence` picks the run holding it. An empty path (headingless
     book) needs `through_sequence`.
     """
     _check_kind(kind)
@@ -349,12 +456,24 @@ def set_position(
         raise ValueError("Reference books track coverage, not a reading position")
     path = tuple(section_path)
     if path:
-        ends = [
-            r.end for r in chunk_repo.get_section_ranges(book_id) if r.path[: len(path)] == path
-        ]
-        if not ends:
-            raise ValueError(f"No section matches {' > '.join(path)}")
-        seq = max(ends)
+        name = " > ".join(path)
+        runs = _section_runs(chunk_repo.get_section_ranges(book_id), path)
+        if not runs:
+            raise ValueError(f"No section matches {name}")
+        if through_sequence is not None:
+            hits = [u for u in runs if u.start <= through_sequence <= u.end]
+            if not hits:
+                raise ValueError(
+                    f"through_sequence {through_sequence} is not inside {name} ({_run_list(runs)})"
+                )
+            seq = hits[0].end
+        elif len(runs) > 1:
+            raise ValueError(
+                f"{name} appears more than once ({_run_list(runs)}); "
+                "pass through_sequence to pick one"
+            )
+        else:
+            seq = runs[0].end
     else:
         if through_sequence is None:
             raise ValueError("through_sequence is required when section_path is empty")
@@ -386,9 +505,19 @@ def reading_list(
         )
         seq = resolved.through_sequence
         percent = (seq + 1) / count if seq is not None and count else None
-        label = p.section_path[-1] if p.section_path else f"seq {p.through_sequence}"
+        label = " > ".join(p.section_path) if p.section_path else f"seq {p.through_sequence}"
         rows.append(
-            ReadingRow(book.id, book.title, p.kind, label, percent, None, None, p.created_at)
+            ReadingRow(
+                book.id,
+                book.title,
+                p.kind,
+                label,
+                percent,
+                None,
+                None,
+                p.created_at,
+                tuple(summary_repo.kinds_with_summaries(book.id)),
+            )
         )
 
     for book in book_repo.list_all():
@@ -409,7 +538,15 @@ def reading_list(
         label = f"{mapped} of {view.total_units} sections mapped"
         rows.append(
             ReadingRow(
-                book.id, book.title, "reference", label, None, mapped, view.total_units, activity
+                book.id,
+                book.title,
+                "reference",
+                label,
+                None,
+                mapped,
+                view.total_units,
+                activity,
+                tuple(summary_repo.kinds_with_summaries(book.id)),
             )
         )
     return rows

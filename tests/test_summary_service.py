@@ -23,7 +23,7 @@ from mnemo.services.summary_service import (
 from mnemo.storage import SectionRange, SummaryRepository
 from mnemo.storage.database import get_connection, init_db
 from mnemo.storage.repository import BookRepository, ChunkRepository
-from mnemo.storage.summaries import new_overview, new_position
+from mnemo.storage.summaries import new_position
 
 BOOK = "abc123"
 
@@ -83,6 +83,12 @@ def _save(chunk_repo, summary_repo, path, start, end, content="summary", kind="n
     )
 
 
+def _overview(chunk_repo, summary_repo, kind, through, content):
+    return save_overview(
+        BOOK, kind, through, content, chunk_repo=chunk_repo, summary_repo=summary_repo
+    )
+
+
 def test_units_at_depth_groups_parts_and_chapters() -> None:
     ranges = [
         SectionRange(("Part I", "Ch 1"), 0, 3, 4),
@@ -129,9 +135,7 @@ def test_checkpoint_uses_older_overview(book_repo, chunk_repo, summary_repo) -> 
     _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3)
     _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6)
     for through, text in ((6, "at six"), (9, "at nine")):
-        summary_repo.add_overview(
-            new_overview(book_id=BOOK, kind="nonfiction", through_sequence=through, content=text)
-        )
+        _overview(chunk_repo, summary_repo, "nonfiction", through, text)
     repos = _repos(book_repo, chunk_repo, summary_repo)
     view7 = build_view(BOOK, "nonfiction", through=7, **repos)
     assert view7.overview is not None and view7.overview.content == "at six"
@@ -315,9 +319,7 @@ def test_render_recap_order(book_repo, chunk_repo, summary_repo) -> None:
     _three_chapters(chunk_repo)
     _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6, "second")
     _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, "first")
-    summary_repo.add_overview(
-        new_overview(book_id=BOOK, kind="nonfiction", through_sequence=9, content="big picture")
-    )
+    _overview(chunk_repo, summary_repo, "nonfiction", 9, "big picture")
     text = render_recap(
         build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
     )
@@ -342,8 +344,7 @@ def test_reference_row_activity_and_ignores_positions(book_repo, chunk_repo, sum
     summary_repo.add_position(
         new_position(book_id=BOOK, kind="reference", section_path=("Ch 1",), through_sequence=3)
     )
-    overview = new_overview(book_id=BOOK, kind="reference", through_sequence=9, content="map")
-    summary_repo.add_overview(overview)
+    overview = _overview(chunk_repo, summary_repo, "reference", 9, "map")
     rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
     assert [(r.kind, r.last_activity) for r in rows] == [("reference", overview.created_at)]
 
@@ -373,9 +374,7 @@ def test_fiction_uncertain_position_shows_nothing(
 ) -> None:
     _three_chapters(chunk_repo)
     _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="fiction")
-    summary_repo.add_overview(
-        new_overview(book_id=BOOK, kind="fiction", through_sequence=3, content="cast")
-    )
+    _overview(chunk_repo, summary_repo, "fiction", 3, "cast")
     set_position(BOOK, "fiction", ["Ch 2"], chunk_repo=chunk_repo, summary_repo=summary_repo)
     conn.execute(
         "UPDATE chunks SET section_path = ? WHERE section_path = ?",
@@ -460,3 +459,196 @@ def test_save_overview_rejects_bad_input(
             BOOK, kind, through, content, chunk_repo=chunk_repo, summary_repo=summary_repo
         )
     assert summary_repo.latest_overview(BOOK, "nonfiction", through=9) is None
+
+
+def _interludes(chunk_repo: ChunkRepository) -> None:
+    # Ch 1: 0-2, Interlude: 3-4, Ch 2: 5-7, Interlude: 8-9, Ch 3: 10-12
+    layout = [("Ch 1", 3), ("Interlude", 2), ("Ch 2", 3), ("Interlude", 2), ("Ch 3", 3)]
+    names = [name for name, n in layout for _ in range(n)]
+    chunk_repo.add_many([_chunk(i, [name]) for i, name in enumerate(names)])
+
+
+def test_set_position_repeated_heading_needs_through_sequence(chunk_repo, summary_repo) -> None:
+    _interludes(chunk_repo)
+    repos = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    with pytest.raises(ValueError, match="seq 3–4, seq 8–9"):
+        set_position(BOOK, "fiction", ["Interlude"], **repos)
+    with pytest.raises(ValueError, match="not inside Interlude"):
+        set_position(BOOK, "fiction", ["Interlude"], through_sequence=6, **repos)
+    assert summary_repo.latest_position(BOOK, "fiction") is None
+    p = set_position(BOOK, "fiction", ["Interlude"], through_sequence=3, **repos)
+    assert p.through_sequence == 4
+    p = set_position(BOOK, "fiction", ["Interlude"], through_sequence=9, **repos)
+    assert p.through_sequence == 9
+
+
+def test_set_position_chapter_with_subsections_is_one_run(chunk_repo, summary_repo) -> None:
+    paths = [["Ch 1", "A"], ["Ch 1", "A"], ["Ch 1", "B"], ["Ch 2"]]
+    chunk_repo.add_many([_chunk(i, p) for i, p in enumerate(paths)])
+    p = set_position(BOOK, "fiction", ["Ch 1"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    assert p.through_sequence == 2
+
+
+def test_resolve_position_repeated_heading_picks_nearest(chunk_repo) -> None:
+    _interludes(chunk_repo)
+    ranges = chunk_repo.get_section_ranges(BOOK)
+    for stored, expected in ((4, 4), (5, 4), (9, 9), (12, 9)):
+        p = new_position(
+            book_id=BOOK, kind="fiction", section_path=("Interlude",), through_sequence=stored
+        )
+        assert resolve_position(p, ranges) == ResolvedPosition(("Interlude",), expected, False)
+
+
+def test_reading_list_label_is_full_path(book_repo, chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many([_chunk(i, ["Part I", f"Ch {i}"]) for i in range(2)])
+    set_position(
+        BOOK, "fiction", ["Part I", "Ch 1"], chunk_repo=chunk_repo, summary_repo=summary_repo
+    )
+    (row,) = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
+    assert row.label == "Part I > Ch 1"
+
+
+def _old_four(chunk_repo, summary_repo) -> None:
+    """Four 3-chunk chapters, all summarized, overview and position through Ch 4."""
+    names = [f"Ch {c}" for c in range(1, 5) for _ in range(3)]
+    chunk_repo.add_many(
+        [
+            Chunk(book_id=BOOK, content=f"old {i}", token_count=5, section_path=[n], sequence=i)
+            for i, n in enumerate(names)
+        ]
+    )
+    for c in range(4):
+        _save(
+            chunk_repo,
+            summary_repo,
+            (f"Ch {c + 1}",),
+            c * 3,
+            c * 3 + 2,
+            f"events {c + 1}",
+            "fiction",
+        )
+    _overview(chunk_repo, summary_repo, "fiction", 11, "overview through Ch 4")
+
+
+def _rechunk_five(conn, chunk_repo) -> None:
+    """Re-chunk into four 5-chunk chapters, shifting later sequences."""
+    conn.execute("DELETE FROM chunks WHERE book_id = ?", (BOOK,))
+    names = [f"Ch {c}" for c in range(1, 5) for _ in range(5)]
+    chunk_repo.add_many(
+        [
+            Chunk(book_id=BOOK, content=f"new {i}", token_count=5, section_path=[n], sequence=i)
+            for i, n in enumerate(names)
+        ]
+    )
+
+
+def test_fiction_checkpoint_after_rechunk_hides_later_sections(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _old_four(chunk_repo, summary_repo)
+    _rechunk_five(conn, chunk_repo)
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "fiction", through=14, **repos)
+    assert [e.summary.label for e in view.entries] == ["Ch 1", "Ch 2", "Ch 3"]
+    assert view.overview is None
+    text = render_recap(view)
+    assert "events 4" not in text and "overview through Ch 4" not in text
+    set_position(BOOK, "fiction", ["Ch 3"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    by_position = build_view(BOOK, "fiction", **repos)
+    assert [e.summary.label for e in by_position.entries] == ["Ch 1", "Ch 2", "Ch 3"]
+    assert by_position.overview is None
+
+
+def test_bounded_fiction_hides_stale_entry_whose_heading_is_gone(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="fiction")
+    conn.execute(
+        "UPDATE chunks SET section_path = ?, content = 'x' WHERE sequence < 4",
+        (json.dumps(["Chapter One"]),),
+    )
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    assert build_view(BOOK, "fiction", through=9, **repos).entries == []
+    (kept,) = build_view(BOOK, "fiction", **repos).entries
+    assert kept.stale
+
+
+def test_stale_overview_flagged_outside_bounded_fiction(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    saved = _overview(chunk_repo, summary_repo, "nonfiction", 9, "big picture")
+    assert saved.through_fingerprint == chunk_repo.fingerprint_range(BOOK, 9, 9)
+    _overview(chunk_repo, summary_repo, "fiction", 9, "cast")
+    conn.execute("UPDATE chunks SET content = 'rewritten' WHERE sequence = 9")
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "nonfiction", **repos)
+    assert view.overview is not None and view.overview_stale
+    assert "### Overview (through seq 9) — possibly stale" in render_recap(view)
+    assert build_view(BOOK, "fiction", through=9, **repos).overview is None
+    unbounded = build_view(BOOK, "fiction", **repos)
+    assert unbounded.overview is not None and unbounded.overview_stale
+
+
+def test_stale_overview_does_not_mask_older_valid_one(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    _overview(chunk_repo, summary_repo, "fiction", 6, "through six")
+    _overview(chunk_repo, summary_repo, "fiction", 9, "through nine")
+    conn.execute("UPDATE chunks SET content = 'rewritten' WHERE sequence = 9")
+    view = build_view(BOOK, "fiction", through=9, **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.overview is not None and view.overview.content == "through six"
+    assert not view.overview_stale
+
+
+def test_redone_stale_section_replaces_old_entry(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _old_four(chunk_repo, summary_repo)
+    _rechunk_five(conn, chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 4, "redo 1", "fiction")
+    _save(chunk_repo, summary_repo, ("Ch 4",), 15, 19, "redo 4", "fiction")
+    view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
+    got = [(e.summary.label, e.summary.content, e.stale) for e in view.entries]
+    assert got == [
+        ("Ch 1", "redo 1", False),
+        ("Ch 2", "events 2", True),
+        ("Ch 3", "events 3", True),
+        ("Ch 4", "redo 4", False),
+    ]
+
+
+def test_stale_part_not_superseded_by_later_part(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 1, "part a")
+    _save(chunk_repo, summary_repo, ("Ch 1",), 2, 3, "part b")
+    conn.execute("UPDATE chunks SET content = 'rewritten' WHERE sequence = 0")
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [(e.summary.content, e.stale) for e in view.entries] == [
+        ("part a", True),
+        ("part b", False),
+    ]
+
+
+def test_fiction_without_position_omits_unsummarized(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "fiction", **repos)
+    assert view.uncovered == []
+    assert "Not yet summarized" not in render_recap(view)
+    assert [u.label for u in build_view(BOOK, "fiction", through=5, **repos).uncovered] == [
+        "Ch 1",
+        "Ch 2",
+    ]
+
+
+def test_reading_list_reports_summarized_kinds(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 3, kind="reference")
+    _overview(chunk_repo, summary_repo, "fiction", 3, "cast")
+    set_position(BOOK, "fiction", ["Ch 1"], chunk_repo=chunk_repo, summary_repo=summary_repo)
+    rows = reading_list(**_repos(book_repo, chunk_repo, summary_repo))
+    assert {r.kind: r.summarized_kinds for r in rows} == {
+        "fiction": ("fiction", "reference"),
+        "reference": ("fiction", "reference"),
+    }

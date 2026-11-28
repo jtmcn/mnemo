@@ -108,7 +108,11 @@ def test_latest_overview_respects_through(repo: SummaryRepository) -> None:
     for through in (4, 9):
         repo.add_overview(
             new_overview(
-                book_id=BOOK, kind="fiction", through_sequence=through, content=str(through)
+                book_id=BOOK,
+                kind="fiction",
+                through_sequence=through,
+                through_fingerprint="f",
+                content=str(through),
             )
         )
     latest = repo.latest_overview(BOOK, "fiction")
@@ -137,10 +141,22 @@ def _seed_all(repo: SummaryRepository) -> None:
     repo.add_section_summary(_section(0, 2, "a"))
     repo.add_section_summary(_section(0, 2, "b"))
     repo.add_overview(
-        new_overview(book_id=BOOK, kind="nonfiction", through_sequence=1, content="x")
+        new_overview(
+            book_id=BOOK,
+            kind="nonfiction",
+            through_sequence=1,
+            through_fingerprint="f",
+            content="x",
+        )
     )
     repo.add_overview(
-        new_overview(book_id=BOOK, kind="nonfiction", through_sequence=2, content="y")
+        new_overview(
+            book_id=BOOK,
+            kind="nonfiction",
+            through_sequence=2,
+            through_fingerprint="f",
+            content="y",
+        )
     )
     repo.add_position(
         new_position(book_id=BOOK, kind="nonfiction", section_path=("Ch",), through_sequence=1)
@@ -162,7 +178,11 @@ def test_delete_older_versions_keeps_latest(repo: SummaryRepository) -> None:
 
 def test_delete_all_for_kind(repo: SummaryRepository) -> None:
     _seed_all(repo)
-    repo.add_overview(new_overview(book_id=BOOK, kind="fiction", through_sequence=1, content="f"))
+    repo.add_overview(
+        new_overview(
+            book_id=BOOK, kind="fiction", through_sequence=1, through_fingerprint="f", content="f"
+        )
+    )
     assert repo.delete(BOOK, "nonfiction", older_versions_only=False) == 6
     assert repo.kinds_with_summaries(BOOK) == ["fiction"]
     assert repo.delete(BOOK, None, older_versions_only=False) == 1
@@ -200,7 +220,13 @@ def test_created_at_is_utc_and_roundtrips(repo: SummaryRepository) -> None:
 def test_prune_keeps_overviews_at_distinct_through(repo: SummaryRepository) -> None:
     for through, content in ((4, "old4"), (4, "new4"), (9, "nine")):
         repo.add_overview(
-            new_overview(book_id=BOOK, kind="fiction", through_sequence=through, content=content)
+            new_overview(
+                book_id=BOOK,
+                kind="fiction",
+                through_sequence=through,
+                through_fingerprint="f",
+                content=content,
+            )
         )
     assert repo.delete(BOOK, "fiction", older_versions_only=True) == 1
     at_six = repo.latest_overview(BOOK, "fiction", through=6)

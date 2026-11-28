@@ -50,7 +50,8 @@ anything else; never treat "the end of the book" as a default.
 
 1. **Saved position.** Check `list_reading` for a `fiction` row for this book.
    - No row: nothing is saved. Don't call `get_summaries` without
-     `through_sequence` (it would list chapters past the reader's point).
+     `through_sequence` (it would show every saved summary, past the reader's
+     point too).
    - A row: call `get_summaries(book_id, "fiction", depth)` with no
      `through_sequence` (safe: it stops at the saved position) and read the last
      line. `Position: Part One > Chapter 3 (through seq 41)` means the saved
@@ -109,9 +110,10 @@ would hide the newer one in later recaps.
 1. Rewrite the overview from the old overview plus the saved chapter summaries,
    then `save_book_overview(book_id, "fiction", through_sequence=target, content)`.
 2. `set_reading_position(book_id, "fiction", section_path)` with the path of the
-   last chapter finished. Check the reply's `through seq N` equals the target; if
-   not (a repeated heading, a thin outline), call it again with `section_path`
-   `[]` and `through_sequence=target`. Move the position forward only, unless the
+   last chapter finished. If that heading appears on more than one outline line,
+   also pass `through_sequence=target` to pick the right one. Check the reply's
+   `through seq N` equals the target; if not (a thin outline), call it again with
+   `section_path` `[]` and `through_sequence=target`. Move the position forward only, unless the
    user asked to move it back.
 
 ### 5. Present the recap

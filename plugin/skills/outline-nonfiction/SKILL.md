@@ -98,9 +98,10 @@ would hide the newer one in later recaps.
    then `save_book_overview(book_id, "nonfiction", through_sequence=target,
    content)`.
 2. `set_reading_position(book_id, "nonfiction", section_path)` with the path of
-   the last chapter finished. Check the reply's `through seq N` equals the target;
-   if not (a repeated heading, a thin outline), call it again with `section_path`
-   `[]` and `through_sequence=target`. Move the position forward only, unless the
+   the last chapter finished. If that heading appears on more than one outline
+   line, also pass `through_sequence=target` to pick the right one. Check the
+   reply's `through seq N` equals the target; if not (a thin outline), call it
+   again with `section_path` `[]` and `through_sequence=target`. Move the position forward only, unless the
    user asked to move it back.
 
 ### 5. Present the recap

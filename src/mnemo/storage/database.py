@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS book_overviews (
     book_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     through_sequence INTEGER NOT NULL,
+    through_fingerprint TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at TEXT NOT NULL
 );

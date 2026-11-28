@@ -175,3 +175,23 @@ def test_list_reading_empty_and_populated(repos) -> None:
     _set_reading_position_impl(BOOK, "fiction", ["Ch 2"], **kw)
     table = _list_reading_impl(**repos)
     assert table.startswith("|") and "Dune" in table and "Ch 2" in table and "70%" in table
+
+
+def test_set_position_reply_and_list_show_full_path(conn, repos) -> None:
+    conn.execute('UPDATE chunks SET section_path = \'["Part I", "Ch 2"]\' WHERE sequence = 9')
+    kw = {"chunk_repo": repos["chunk_repo"], "summary_repo": repos["summary_repo"]}
+    ok = _set_reading_position_impl(BOOK, "fiction", ["Part I", "Ch 2"], **kw)
+    assert ok == "Reading position set to Part I > Ch 2 (through seq 9) in abc123"
+    _save(repos)
+    table = _list_reading_impl(**repos)
+    assert "| Summaries |" in table.splitlines()[0]
+    assert "| Part I > Ch 2 | 100% | nonfiction |" in table
+
+
+def test_set_position_repeated_heading_error_lists_runs(conn, repos) -> None:
+    conn.execute("UPDATE chunks SET section_path = '[\"Ch 1\"]' WHERE sequence = 9")
+    kw = {"chunk_repo": repos["chunk_repo"], "summary_repo": repos["summary_repo"]}
+    err = _set_reading_position_impl(BOOK, "fiction", ["Ch 1"], **kw)
+    assert err.startswith("Error: Ch 1 appears more than once (seq 0–3, seq 9–9)")
+    ok = _set_reading_position_impl(BOOK, "fiction", ["Ch 1"], through_sequence=2, **kw)
+    assert "(through seq 3)" in ok

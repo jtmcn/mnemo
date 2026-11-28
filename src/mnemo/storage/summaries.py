@@ -45,6 +45,7 @@ class BookOverview:
     book_id: str
     kind: SummaryKind
     through_sequence: int
+    through_fingerprint: str
     content: str
     created_at: datetime
 
@@ -85,9 +86,22 @@ def new_section_summary(
 
 
 def new_overview(
-    *, book_id: str, kind: SummaryKind, through_sequence: int, content: str
+    *,
+    book_id: str,
+    kind: SummaryKind,
+    through_sequence: int,
+    through_fingerprint: str,
+    content: str,
 ) -> BookOverview:
-    return BookOverview(uuid4().hex, book_id, kind, through_sequence, content, datetime.now(UTC))
+    return BookOverview(
+        uuid4().hex,
+        book_id,
+        kind,
+        through_sequence,
+        through_fingerprint,
+        content,
+        datetime.now(UTC),
+    )
 
 
 def new_position(
@@ -123,6 +137,7 @@ def _overview_from_row(r: sqlite3.Row) -> BookOverview:
         book_id=r["book_id"],
         kind=cast(SummaryKind, r["kind"]),
         through_sequence=r["through_sequence"],
+        through_fingerprint=r["through_fingerprint"],
         content=r["content"],
         created_at=datetime.fromisoformat(r["created_at"]),
     )
@@ -186,14 +201,16 @@ class SummaryRepository:
     def add_overview(self, o: BookOverview, *, commit: bool = True) -> None:
         self.conn.execute(
             """
-            INSERT INTO book_overviews (id, book_id, kind, through_sequence, content, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO book_overviews (id, book_id, kind, through_sequence,
+                through_fingerprint, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 o.id,
                 o.book_id,
                 o.kind,
                 o.through_sequence,
+                o.through_fingerprint,
                 o.content,
                 o.created_at.isoformat(),
             ),
@@ -201,18 +218,24 @@ class SummaryRepository:
         if commit:
             self.conn.commit()
 
-    def latest_overview(
+    def overviews(
         self, book_id: str, kind: SummaryKind, through: int | None = None
-    ) -> BookOverview | None:
-        row = self.conn.execute(
+    ) -> list[BookOverview]:
+        """Overviews reaching no further than `through`, newest first."""
+        rows = self.conn.execute(
             """
             SELECT * FROM book_overviews
             WHERE book_id = ? AND kind = ? AND (? IS NULL OR through_sequence <= ?)
-            ORDER BY created_at DESC, rowid DESC LIMIT 1
+            ORDER BY created_at DESC, rowid DESC
             """,
             (book_id, kind, through, through),
-        ).fetchone()
-        return _overview_from_row(row) if row else None
+        ).fetchall()
+        return [_overview_from_row(r) for r in rows]
+
+    def latest_overview(
+        self, book_id: str, kind: SummaryKind, through: int | None = None
+    ) -> BookOverview | None:
+        return next(iter(self.overviews(book_id, kind, through)), None)
 
     def add_position(self, p: ReadingPosition, *, commit: bool = True) -> None:
         self.conn.execute(
