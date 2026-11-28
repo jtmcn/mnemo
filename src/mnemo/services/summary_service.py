@@ -218,7 +218,8 @@ def _pick_overview(
     """Newest overview within `target` and whether it's possibly stale; strict skips stale."""
     for o in summary_repo.overviews(book_id, kind, through=target):
         current = chunk_repo.fingerprint_range(book_id, o.through_sequence, o.through_sequence)
-        if current == o.through_fingerprint:
+        # Rows from before migration 010 have '' and can't be verified.
+        if o.through_fingerprint and current == o.through_fingerprint:
             return o, False
         if not strict:
             return o, True

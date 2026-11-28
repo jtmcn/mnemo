@@ -23,7 +23,7 @@ from mnemo.services.summary_service import (
 from mnemo.storage import SectionRange, SummaryRepository
 from mnemo.storage.database import get_connection, init_db
 from mnemo.storage.repository import BookRepository, ChunkRepository
-from mnemo.storage.summaries import new_position
+from mnemo.storage.summaries import new_overview, new_position
 
 BOOK = "abc123"
 
@@ -672,3 +672,18 @@ def test_bounded_fiction_stale_repeated_heading_uses_last_run(
     )
     view = build_view(BOOK, "fiction", through=9, **_repos(book_repo, chunk_repo, summary_repo))
     assert "second interlude" not in render_recap(view)
+
+
+def test_overview_without_fingerprint_is_possibly_stale(
+    book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    summary_repo.add_overview(
+        new_overview(
+            book_id=BOOK, kind="fiction", through_sequence=6, through_fingerprint="", content="old"
+        )
+    )
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    assert build_view(BOOK, "fiction", through=9, **repos).overview is None
+    view = build_view(BOOK, "fiction", **repos)
+    assert view.overview is not None and view.overview_stale
