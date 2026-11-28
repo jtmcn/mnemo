@@ -652,3 +652,23 @@ def test_reading_list_reports_summarized_kinds(book_repo, chunk_repo, summary_re
         "fiction": ("fiction", "reference"),
         "reference": ("fiction", "reference"),
     }
+
+
+def test_bounded_fiction_stale_repeated_heading_uses_last_run(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    _interludes(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Interlude",), 3, 4, "first interlude", "fiction")
+    _save(chunk_repo, summary_repo, ("Interlude",), 8, 9, "second interlude", "fiction")
+    conn.execute("DELETE FROM chunks WHERE book_id = ?", (BOOK,))
+    # Doubled: Ch 1 0-5, Interlude 6-9, Ch 2 10-15, Interlude 16-19, Ch 3 20-25
+    layout = [("Ch 1", 6), ("Interlude", 4), ("Ch 2", 6), ("Interlude", 4), ("Ch 3", 6)]
+    names = [name for name, n in layout for _ in range(n)]
+    chunk_repo.add_many(
+        [
+            Chunk(book_id=BOOK, content=f"new {i}", token_count=5, section_path=[n], sequence=i)
+            for i, n in enumerate(names)
+        ]
+    )
+    view = build_view(BOOK, "fiction", through=9, **_repos(book_repo, chunk_repo, summary_repo))
+    assert "second interlude" not in render_recap(view)

@@ -196,9 +196,12 @@ def _bounded_end(e: SummaryEntry, ranges: list[SectionRange], *, fiction: bool) 
     runs = _section_runs(ranges, s.section_path)
     if not runs:
         return None if fiction else s.end_sequence
+    if fiction:
+        # Old sequences can sit nearest an earlier repeat of the heading; take the last.
+        return runs[-1].end
     run = _nearest(runs, s.end_sequence)
-    # Outside fiction, a partial summary still inside its section keeps its own end.
-    if not fiction and run.start <= s.start_sequence and s.end_sequence <= run.end:
+    # A partial summary still inside its section keeps its own end.
+    if run.start <= s.start_sequence and s.end_sequence <= run.end:
         return s.end_sequence
     return run.end
 
