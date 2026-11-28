@@ -113,3 +113,41 @@ same finding differently.
 A Book that stored and is keyword-searchable but has no vectors. Not a
 failure: the Book is durable and usable, only semantic search is missing.
 Reported as a `Note`, and as `embedded: false`.
+
+## Summary
+
+Claude's write-up of part of a Book, kept in mnemo so a recap needs no
+re-reading. Written in the session by a skill, never by mnemo itself, and only
+from the Book's text. Each has a `kind` — `fiction`, `nonfiction` or
+`reference` — and the same Book can carry summaries of more than one kind.
+
+- A **section summary** covers one Summary unit and stores a fingerprint of the
+  Chunks it covered. If the text in that range changes on reindex, it shows as
+  *possibly stale*: still shown, never deleted, and not counted as coverage.
+- An **overview** is the Book-level layer (fiction: cast and story so far;
+  non-fiction: what the book argues; reference: the map's front page). It
+  records the `through_sequence` it reflects, so a recap that stops earlier
+  never shows a later overview.
+
+Rows are append-only: saving again adds a newer version and the latest wins.
+They are keyed by Book `id` and sequence ranges, never Chunk ids, and survive
+reindex because `store_book` re-points them instead of cascading a delete.
+
+## Summary unit
+
+A contiguous Chunk `sequence` range with a label: the thing one section summary
+covers. Usually a heading at the depth the skill picks (the chapter level for
+fiction and non-fiction, the top level for reference), but text without
+headings forms `Untitled` units, and a skill may save synthetic ranges such as
+"Part 3 (chunks 120–159)". Coverage is computed by sequence range, not by
+`section_path`, so synthetic and heading units count the same.
+
+## Reading position
+
+How far the reader has got in a fiction or non-fiction Book, per `kind`. The
+`section_path` is the truth and `through_sequence` a cache: if the path no
+longer exists after a reindex, the position is *uncertain* and the user is
+asked rather than guessing (a fiction recap then shows nothing). A Book without
+headings stores an empty path and trusts the sequence. Skills move it forward
+only; naming an earlier point is a recap-only re-read. Reference Books have no
+reading position — their coverage is the set of sections mapped.
