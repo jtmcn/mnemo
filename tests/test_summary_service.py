@@ -146,7 +146,37 @@ def test_position_targets_uncovered(book_repo, chunk_repo, summary_repo) -> None
     view = build_view(BOOK, "fiction", **_repos(book_repo, chunk_repo, summary_repo))
     assert view.position == ResolvedPosition(("Ch 2",), 6, False)
     assert [u.label for u in view.uncovered] == ["Ch 1", "Ch 2"]
-    assert render_recap(view).rstrip().endswith("Position: Ch 2")
+    assert render_recap(view).rstrip().endswith("Position: Ch 2 (through seq 6)")
+
+
+def test_position_line_names_full_path(book_repo, chunk_repo, summary_repo) -> None:
+    # Chapter numbering restarts per Part, so the bare label would be ambiguous.
+    paths = [["Part One", "Chapter 1"]] * 3 + [["Part Two", "Chapter 1"]] * 3
+    chunk_repo.add_many([_chunk(i, p) for i, p in enumerate(paths)])
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    set_position(BOOK, "fiction", ["Part One", "Chapter 1"], **repos_without_book(repos))
+    text = render_recap(build_view(BOOK, "fiction", depth=2, **repos))
+    assert text.rstrip().endswith("Position: Part One > Chapter 1 (through seq 2)")
+
+
+def test_headingless_position_line(book_repo, chunk_repo, summary_repo) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(5)])
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    set_position(BOOK, "fiction", [], through_sequence=3, **repos_without_book(repos))
+    text = render_recap(build_view(BOOK, "fiction", **repos))
+    assert text.rstrip().endswith("Position: through seq 3")
+
+
+def test_overview_heading_shows_through(book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    save_overview(BOOK, "fiction", 3, "so far", **repos_without_book(repos))
+    text = render_recap(build_view(BOOK, "fiction", through=9, **repos))
+    assert "### Overview (through seq 3)\n\nso far" in text
+
+
+def repos_without_book(repos: dict) -> dict:
+    return {k: v for k, v in repos.items() if k != "book_repo"}
 
 
 def test_position_uncertain_when_path_gone(conn, book_repo, chunk_repo, summary_repo) -> None:
@@ -402,7 +432,7 @@ def test_saved_position_ahead_of_through(book_repo, chunk_repo, summary_repo) ->
     for kind in ("nonfiction", "fiction"):
         set_position(BOOK, kind, ["Ch 3"], chunk_repo=chunk_repo, summary_repo=summary_repo)
     nonfiction = render_recap(build_view(BOOK, "nonfiction", through=3, **repos))
-    assert "Saved position (ahead of this recap): Ch 3" in nonfiction
+    assert "Saved position (ahead of this recap): Ch 3 (through seq 9)" in nonfiction
     fiction = render_recap(build_view(BOOK, "fiction", through=3, **repos))
     assert "Ch 3" not in fiction and "Position" not in fiction
 

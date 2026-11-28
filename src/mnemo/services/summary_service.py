@@ -230,13 +230,15 @@ def _position_line(view: SummaryView) -> str | None:
     p = view.position
     if p is None:
         return None
-    where = p.section_path[-1] if p.section_path else None
+    # Full path, since chapter names often repeat across Parts.
+    where = " > ".join(p.section_path) if p.section_path else None
     if p.uncertain:
         line = f"Position uncertain (outline changed): {where or 'unknown'}"
         if view.kind == "fiction" and view.through is None:
             line += ". Pass through_sequence or set the reading position to see the recap."
         return line
-    label = where or f"seq {p.through_sequence}"
+    seq = f"through seq {p.through_sequence}"
+    label = f"{where} ({seq})" if where else seq
     saved, through = p.through_sequence, view.through
     if saved is not None and through is not None and through < saved:
         # Naming a later fiction section would spoil the re-read.
@@ -247,7 +249,8 @@ def _position_line(view: SummaryView) -> str | None:
 def render_recap(view: SummaryView) -> str:
     parts = [f"## {view.book.title} — {view.kind} recap"]
     if view.overview is not None:
-        parts.append(f"### Overview\n\n{view.overview.content}")
+        o = view.overview
+        parts.append(f"### Overview (through seq {o.through_sequence})\n\n{o.content}")
     for e in view.entries:
         s = e.summary
         heading = _span(s.label, s.start_sequence, s.end_sequence)

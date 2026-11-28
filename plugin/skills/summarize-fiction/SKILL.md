@@ -48,22 +48,27 @@ before going on.
 The target is the last chunk sequence the reader has finished. Decide it before
 anything else; never treat "the end of the book" as a default.
 
-1. Call `get_summaries(book_id, "fiction", depth)` with no `through_sequence` and
-   read only the last line:
-   - `Position: <label>` — the saved position. The section's last seq is in the
-     outline (or the label is `seq N` for a book without headings).
-   - `Position uncertain …` — the outline changed since it was saved. **Stop and
-     ask the user where they are.** Don't summarize or recap until they answer.
-   - No position line — nothing saved yet.
-2. The target is, in order: what the user says now ("I just finished chapter 9" →
-   that chapter's last seq from the outline), else the saved position, else
-   **ask**.
-   No outline to look the chapter up in (a book without usable chapters)? Read
-   forward from the end of the last saved range (or the start) in calls of at most 20 chunks
-   until the next chapter's marker appears; the target is the last chunk holding
-   that chapter's text. Use nothing after the break. With no markers, ask.
-3. If the user names a point *earlier* than the saved position, it's a re-read:
-   use it as this run's target, but it's **recap-only** — keep the saved
+1. **Saved position.** Check `list_reading` for a `fiction` row for this book.
+   - No row: nothing is saved. Don't call `get_summaries` without
+     `through_sequence` (it would list chapters past the reader's point).
+   - A row: call `get_summaries(book_id, "fiction", depth)` with no
+     `through_sequence` (safe: it stops at the saved position) and read the last
+     line. `Position: Part One > Chapter 3 (through seq 41)` means the saved
+     position is seq **41**. Take the number from that line; never look the
+     chapter name up in the outline, since names like "Chapter 3" often repeat
+     across Parts. `Position uncertain …` means the outline changed: **stop and
+     ask the user where they are**, and treat it as nothing saved.
+2. **Target**, in order:
+   - What the user says now ("I just finished chapter 9"): that chapter's last
+     seq from the outline. If the name matches more than one outline line (a
+     "Chapter 9" in each Part), ask which one.
+   - Else the saved position's seq.
+   - Else **ask where they are**. Never default to the end of the book.
+
+   In a book without usable chapters, see
+   [Finding the target without headings](#finding-the-target-without-headings).
+3. If the target is *earlier* than the saved position, it's a re-read (a
+   book-club checkpoint, say): this run is **recap-only**. Keep the saved
    position unless they say to move it back.
 
 From here on, every `get_summaries` call passes `through_sequence` = target.
@@ -114,12 +119,15 @@ would hide the newer one in later recaps.
 Call `get_summaries(book_id, "fiction", depth, through_sequence=target)` and
 present, in this order:
 
-1. **The story so far** (from the overview).
+1. **The story so far.**
 2. **Cast.**
 3. **The last one or two chapters:** their saved summaries, in full.
 
-If there is no overview for this point (a re-read), compose the story so far and
-cast from the section summaries shown, in chat only.
+The heading `### Overview (through seq N)` says how far the overview reaches. Use
+it for the story so far and cast only when N equals the target. If N is less than
+the target, or there is no overview (a re-read), compose the story so far and cast
+from the old overview plus the section summaries shown, in chat only, and don't
+present the old overview as current.
 
 **Book club.** On request, add 3–5 discussion threads drawn only from the text up
 to the target: tensions, choices characters made, open questions the text itself
@@ -149,19 +157,41 @@ Every entry names its section and seq range, so the user can jump in with
 ## Books without usable chapters
 
 If `get_book_structure` returns "No sections found.", a single section, or no
-level that looks like chapters:
+level that looks like chapters, look for chapter markers in the text ("Chapter
+12", "XII", "* * *") as below. Units found this way are saved with
+`section_path` `[]` (or the nearest real heading path) and labels like
+"Chapter 12 (chunks 140–152)".
 
-1. Scan the text for chapter markers ("Chapter 12", "XII", "* * *") by reading
-   in 20-chunk calls, never past the target. If you find them, use those as units
-   with `section_path` `[]` (or the nearest real heading path) and labels like
-   "Chapter 12 (chunks 140–152)".
-2. If that fails, split the text into even ranges of about 20 chunks, labelled
-   `"Part k (chunks a–b)"`. Save each with the nearest real `section_path`, or
-   `[]`. **The last range ends exactly at the target.** Tell the user you did this.
-3. `get_summaries` keeps listing the whole span as one unit (`Untitled (seq a–b)`,
+### Finding the target without headings
+
+Read forward from the end of the last saved range plus one (or from the start):
+
+1. Each time a chapter's start and end markers have both appeared, summarize and
+   save that chapter with `save_section_summary` before reading on. A chunk
+   holding a break counts toward the chapter that ends in it; when you summarize
+   the next chapter, reread that chunk for its opening.
+2. Keep each call small enough that it can't run past the reader's chapter: at
+   most 20 chunks, and no more than the shortest chapter seen so far. Once you
+   reach the start of the reader's last chapter, read one chunk at a time.
+3. The target is the chunk holding the break at the end of the reader's chapter.
+   Use nothing after the break.
+4. If no markers turn up, stop and ask the reader for a phrase from where they
+   stopped. Never guess.
+
+If the reader gives a phrase, find its chunk with `search_books(query,
+book_id=book_id, mode="keyword")`; the result's `Seq` is the target. Don't show
+the search results, which can come from later in the book.
+
+### No markers at all
+
+1. Once the target is known, split the text into even ranges of about 20 chunks,
+   labelled `"Part k (chunks a–b)"`. Save each with the nearest real
+   `section_path`, or `[]`. **The last range ends exactly at the target.** Tell
+   the user you did this.
+2. `get_summaries` keeps listing the whole span as one unit (`Untitled (seq a–b)`,
    or the single heading) until it is fully covered, so resume from the end of
    the last saved range plus one, not from the start of the listed unit.
-4. For the position, always call `set_reading_position(book_id, "fiction", [],
+3. For the position, always call `set_reading_position(book_id, "fiction", [],
    through_sequence=target)`.
 
 ## Common mistakes
@@ -169,6 +199,8 @@ level that looks like chapters:
 | Mistake | Instead |
 |---|---|
 | Summarizing to the end of the book because no position was saved | Ask where the reader is |
+| Finding the saved position by its chapter name in the outline | Use the seq in the `Position:` line |
+| Presenting an overview whose `through seq` is short of the target as current | Compose the story so far from the summaries |
 | Recapping when `get_summaries` says position uncertain | Ask first |
 | Mentioning a later chapter's title from the outline | Show nothing past the target |
 | Filling gaps with what you know about the book | Use only the text read |

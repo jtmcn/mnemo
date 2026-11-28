@@ -8,7 +8,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
@@ -21,10 +20,12 @@ def _skill_text(name: str) -> str:
     return (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
 
 
-def _frontmatter(text: str) -> dict:
+def _frontmatter(text: str) -> dict[str, str]:
     match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
     assert match, "SKILL.md must open with a --- frontmatter block"
-    return yaml.safe_load(match.group(1))
+    # Single-line `key: value` fields only; PyYAML isn't a declared dependency.
+    fields = re.findall(r"^(name|description):[ \t]*(.+)$", match.group(1), re.MULTILINE)
+    return {key: value.strip() for key, value in fields}
 
 
 @pytest.mark.parametrize("name", SKILLS)

@@ -44,21 +44,23 @@ things up in, like a spec or API manual), say so and ask before going on.
 The target is the last chunk sequence the reader has finished.
 
 1. Call `get_summaries(book_id, "nonfiction", depth)` and read the last line:
-   - `Position: <label>` — the saved position. The section's last seq is in the
-     outline (or the label is `seq N` for a book without headings).
+   - `Position: Part I > Chapter 3 (through seq 41)` — the saved position is seq
+     **41**. Take the number from that line; never look the chapter name up in
+     the outline, since names often repeat across Parts.
    - `Position uncertain …` — the outline changed since it was saved. Ask the
-     user where they are.
+     user where they are, and treat it as nothing saved.
    - No position line — nothing saved yet.
-2. The target is, in order: what the user says now ("I finished chapter 5" →
-   that chapter's last seq from the outline; "the whole book" → the last seq),
-   else the saved position, else **ask**.
-   No outline to look the chapter up in (a book without usable chapters)? Read
-   forward from the end of the last saved range (or the start) in calls of at most 20 chunks
-   until the next chapter's marker appears; the target is the last chunk holding
-   that chapter's text. Use nothing after the break. With no markers, ask.
-3. If the user names a point *earlier* than the saved position, use it for this
-   run, but it's **recap-only**: keep the saved position unless they say to move
-   it back.
+2. **Target**, in order:
+   - What the user says now ("I finished chapter 5"): that chapter's last seq
+     from the outline. If the name matches more than one outline line, ask which
+     one. "The whole book" means the last seq.
+   - Else the saved position's seq.
+   - Else **ask**.
+
+   In a book without usable chapters, see
+   [Books without usable chapters](#books-without-usable-chapters).
+3. If the target is *earlier* than the saved position, this run is
+   **recap-only**: keep the saved position unless they say to move it back.
 
 From here on, every `get_summaries` call passes `through_sequence` = target.
 
@@ -106,12 +108,15 @@ would hide the newer one in later recaps.
 Call `get_summaries(book_id, "nonfiction", depth, through_sequence=target)` and
 present:
 
-1. **What this book argues** (the overview).
+1. **What this book argues.**
 2. **Outline:** nested bullets following the book's headings, one entry per
    chapter with its main point, section and seq range.
 
-If there is no overview for this point (a re-read), compose one from the section
-summaries shown, in chat only.
+The heading `### Overview (through seq N)` says how far the overview reaches. Use
+it as is only when N equals the target. If N is less than the target, or there is
+no overview (a re-read), compose "what this book argues" from the old overview
+plus the section summaries shown, in chat only, and don't present the old
+overview as current.
 
 ## What to write
 
@@ -140,12 +145,17 @@ If `get_book_structure` returns "No sections found.", a single section, or no
 level that looks like chapters:
 
 1. Scan the text for chapter markers ("Chapter 4", "4.", "Part Two") by reading
-   in 20-chunk calls. If you find them, use those as units with `section_path`
-   `[]` (or the nearest real heading path) and labels like
-   "Chapter 4 (chunks 60–81)".
+   forward from the end of the last saved range plus one (or the start), in
+   calls of at most 20 chunks. Use them as units with `section_path` `[]` (or the
+   nearest real heading path) and labels like "Chapter 4 (chunks 60–81)". Each
+   time a chapter's start and end markers have both appeared, summarize and save
+   it before reading on. A chunk holding a break counts toward the chapter that
+   ends in it. If the user named a chapter, the target is the chunk holding the
+   break at its end.
 2. If that fails, split the text into even ranges of about 20 chunks, labelled
    `"Part k (chunks a–b)"`. Save each with the nearest real `section_path`, or
-   `[]`. The last range ends at the target. Tell the user you did this.
+   `[]`. The last range ends at the target (ask the user where they are if you
+   can't tell). Tell the user you did this.
 3. `get_summaries` keeps listing the whole span as one unit (`Untitled (seq a–b)`,
    or the single heading) until it is fully covered, so resume from the end of
    the last saved range plus one, not from the start of the listed unit.
@@ -159,6 +169,7 @@ level that looks like chapters:
 | Pasting code listings or equations into a summary | Name them |
 | Explaining a concept from outside knowledge | Use only what the text says |
 | Reading several chapters, then saving | Save each before reading the next |
+| Finding the saved position by its chapter name in the outline | Use the seq in the `Position:` line |
 | Summarizing the whole book when the user is mid-way | Stop at the target |
 | Moving the position back for a re-read | Keep it unless the user says so |
 | Redoing stale units automatically | Offer, and wait for a yes |
