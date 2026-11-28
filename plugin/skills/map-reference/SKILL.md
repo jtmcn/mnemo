@@ -112,16 +112,17 @@ Every entry names its section and seq range, so the user can jump in with
 If `get_book_structure` returns "No sections found.", a single section, or no
 useful top level:
 
-1. Scan the text for section markers ("Section 4", "4.2.1", "Article III") by
-   skimming in 20-chunk calls. If you find them, use those as units with
+1. Look for section markers ("Section 4", "4.2.1", "Article III") in the first
+   60 chunks (three 20-chunk calls), or in a contents list if the book has one.
+   Don't read the whole book to find them. If you find them, use those as units with
    `section_path` `[]` (or the nearest real heading path) and labels like
    "Section 4 (chunks 60–81)".
 2. If that fails, split the text into even ranges of about 20 chunks, labelled
    `"Part k (chunks a–b)"`, saved with the nearest real `section_path`, or `[]`.
    Tell the user you did this.
-3. `get_summaries` shows the whole headingless span as one `Untitled (seq a–b)`
-   unit until it is fully covered, so resume from the end of the last saved Part
-   plus one, not from the start of the Untitled range.
+3. `get_summaries` keeps listing the whole span as one unit (`Untitled (seq a–b)`,
+   or the single heading) until it is fully covered, so resume from the end of
+   the last saved range plus one, not from the start of the listed unit.
 
 ## Common mistakes
 

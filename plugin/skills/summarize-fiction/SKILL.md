@@ -33,7 +33,10 @@ heading can appear on more than one line if it repeats; each line is its own ran
 **Pick the chapter depth.** Start at depth 1. If a node's children together hold
 all of its chunks (their chunk counts add up to its own), it is a wrapper
 ("Part II", "Book One"): go one level deeper. The chapter depth is the shallowest
-level whose nodes hold their own text. If the outline is thin, see
+level whose nodes hold their own text. Let the heading names break ties: a level
+named like chapters ("Chapter 3", "3. Title") is the chapter level even when a
+Part above it has a short intro, or its own text all sits in sub-sections. If the
+outline is thin, see
 [Books without usable chapters](#books-without-usable-chapters).
 
 **Check the kind.** Read the first chunk: `get_book_chunks(book_id, 0, 0)`. If it
@@ -55,6 +58,10 @@ anything else; never treat "the end of the book" as a default.
 2. The target is, in order: what the user says now ("I just finished chapter 9" →
    that chapter's last seq from the outline), else the saved position, else
    **ask**.
+   No outline to look the chapter up in (a book without usable chapters)? Read
+   forward from the end of the last saved range (or the start) in calls of at most 20 chunks
+   until the next chapter's marker appears; the target is the last chunk holding
+   that chapter's text. Use nothing after the break. With no markers, ask.
 3. If the user names a point *earlier* than the saved position, it's a re-read:
    use it as this run's target, but it's **recap-only** — keep the saved
    position unless they say to move it back.
@@ -89,8 +96,10 @@ but use nothing after the break.
 
 ### 4. Update the overview and position
 
-Only when the target is at or past the saved position, or nothing was saved (not
-on a recap-only re-read, whose overview would hide the newer one in later recaps):
+Run this step when the target is at or past the saved position, when nothing
+was saved (an uncertain position counts as nothing saved), or when the user
+asked to move the position back. Skip it on a recap-only re-read: its overview
+would hide the newer one in later recaps.
 
 1. Rewrite the overview from the old overview plus the saved chapter summaries,
    then `save_book_overview(book_id, "fiction", through_sequence=target, content)`.
@@ -149,9 +158,9 @@ level that looks like chapters:
 2. If that fails, split the text into even ranges of about 20 chunks, labelled
    `"Part k (chunks a–b)"`. Save each with the nearest real `section_path`, or
    `[]`. **The last range ends exactly at the target.** Tell the user you did this.
-3. `get_summaries` shows the whole headingless span as one `Untitled (seq a–b)`
-   unit until it is fully covered, so resume from the end of the last saved Part
-   plus one, not from the start of the Untitled range.
+3. `get_summaries` keeps listing the whole span as one unit (`Untitled (seq a–b)`,
+   or the single heading) until it is fully covered, so resume from the end of
+   the last saved range plus one, not from the start of the listed unit.
 4. For the position, always call `set_reading_position(book_id, "fiction", [],
    through_sequence=target)`.
 

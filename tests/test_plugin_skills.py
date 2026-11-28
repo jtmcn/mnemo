@@ -40,7 +40,9 @@ async def test_skills_reference_only_real_tools(name: str) -> None:
 
     tools = {t.name for t in await mcp.list_tools()}
     # A call like `get_summaries(book_id, ...)` counts as a mention of its tool.
-    spans = re.findall(r"`([^`]+)`", _skill_text(name))
+    # Drop fenced blocks first, or their backticks shift the inline-span pairing.
+    prose = re.sub(r"```.*?```", "", _skill_text(name), flags=re.DOTALL)
+    spans = re.findall(r"`([^`]+)`", prose)
     mentioned = {re.split(r"\(", span, maxsplit=1)[0].strip() for span in spans}
     tool_like = {m for m in mentioned if TOOL_LIKE.match(m)}
     assert tool_like - tools == set()
