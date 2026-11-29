@@ -574,6 +574,21 @@ def test_bounded_fiction_hides_stale_entry_whose_heading_is_gone(
     assert kept.stale
 
 
+def test_bounded_fiction_hides_stale_headingless_entry_after_rechunk(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(10)])
+    _save(chunk_repo, summary_repo, (), 0, 9, "ENDING SPOILER", kind="fiction")
+    conn.execute("DELETE FROM chunks")
+    finer = [_chunk(i, []) for i in range(20)]
+    chunk_repo.add_many([c.model_copy(update={"content": f"finer {c.sequence}"}) for c in finer])
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "fiction", through=9, **repos)
+    assert view.entries == [] and "ENDING SPOILER" not in render_recap(view)
+    (kept,) = build_view(BOOK, "fiction", **repos).entries
+    assert kept.stale
+
+
 def test_stale_overview_flagged_outside_bounded_fiction(
     conn, book_repo, chunk_repo, summary_repo
 ) -> None:

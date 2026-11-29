@@ -191,8 +191,11 @@ def _bounded_end(e: SummaryEntry, ranges: list[SectionRange], *, fiction: bool) 
     A stale entry's stored range may predate a re-chunk, so follow its heading.
     """
     s = e.summary
-    if not e.stale or not s.section_path:
+    if not e.stale:
         return s.end_sequence
+    if not s.section_path:
+        # No heading to follow: its stored end may now sit past the reader's point.
+        return None if fiction else s.end_sequence
     runs = _section_runs(ranges, s.section_path)
     if not runs:
         return None if fiction else s.end_sequence
