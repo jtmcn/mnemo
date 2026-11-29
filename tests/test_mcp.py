@@ -51,7 +51,7 @@ class TestServerSetup:
         from mnemo.mcp.server import mcp
 
         sync_tools = [t for t in await mcp.list_tools() if not inspect.iscoroutinefunction(t.fn)]
-        assert len(sync_tools) == 7
+        assert len(sync_tools) == 13
         threaded = [t.name for t in sync_tools if t.run_in_thread]
         assert threaded == []
 
@@ -943,6 +943,49 @@ class TestRemoveBookIntegration:
         assert "Test Python Book" in result
         assert "John Doe" in result
         assert "3 chunks deleted" in result
+        assert "summaries" not in result
+
+    def test_remove_book_reports_saved_summaries(self, temp_db):
+        """Summaries can't be rebuilt from the file, so the count is reported."""
+        from mnemo.mcp.tools_books import _remove_book_impl
+        from mnemo.services.summary_service import save_overview, save_section_summary
+        from mnemo.storage import BookRepository, ChunkRepository, SummaryRepository
+
+        conn = temp_db["conn"]
+        book_repo, chunk_repo = BookRepository(conn), ChunkRepository(conn)
+        summary_repo = SummaryRepository(conn)
+        for kind in ("fiction", "nonfiction"):
+            save_section_summary(
+                "abc123",
+                kind,
+                ["Chapter 1"],
+                "Chapter 1",
+                0,
+                2,
+                "text",
+                chunk_repo=chunk_repo,
+                summary_repo=summary_repo,
+            )
+        save_section_summary(
+            "abc123",
+            "fiction",
+            ["Chapter 1"],
+            "Chapter 1",
+            0,
+            2,
+            "redo",
+            chunk_repo=chunk_repo,
+            summary_repo=summary_repo,
+        )
+
+        save_overview(
+            "abc123", "fiction", 2, "cast", chunk_repo=chunk_repo, summary_repo=summary_repo
+        )
+
+        with patch("mnemo.ingest.remove_book", return_value=True):
+            result = _remove_book_impl("abc123", book_repo, chunk_repo, None, summary_repo)
+
+        assert "3 chunks deleted, 3 saved summaries deleted" in result
 
     def test_remove_book_not_found(self, temp_db):
         """Remove nonexistent book returns not-found error."""
@@ -1953,6 +1996,32 @@ class TestGetBookStructure:
             added_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
 
+    @staticmethod
+    def _r(path, start, end):
+        from mnemo.storage import SectionRange
+
+        return SectionRange(path=path, start=start, end=end, chunk_count=end - start + 1)
+
+    def test_structure_lines_carry_node_ranges(self):
+        """Each node's range and count cover all of its descendants."""
+        from mnemo.mcp.tools_search import _get_book_structure_impl
+
+        mock_book_repo = MagicMock()
+        mock_book_repo.get.return_value = self._make_book()
+        mock_chunk_repo = MagicMock()
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Part I", "Ch 1"), 0, 3),
+            self._r(("Part I", "Ch 2"), 4, 6),
+        ]
+
+        result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
+
+        assert result.splitlines()[2:] == [
+            "- Part I (seq 0\u20136, 7 chunks)",
+            "  - Ch 1 (seq 0\u20133, 4 chunks)",
+            "  - Ch 2 (seq 4\u20136, 3 chunks)",
+        ]
+
     def test_invalid_book_id_too_short(self):
         """book_id shorter than 6 chars returns validation error."""
         from mnemo.mcp.tools_search import _get_book_structure_impl
@@ -1994,7 +2063,7 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book()
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = []
+        mock_chunk_repo.get_section_ranges.return_value = []
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
@@ -2009,20 +2078,21 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book()
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [
-            ["Part I"],
-            ["Part I", "Chapter 1"],
-            ["Part I", "Chapter 1", "Section 1.1"],
-            ["Part I", "Chapter 2"],
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Part I",), 0, 0),
+            self._r(("Part I", "Chapter 1"), 1, 1),
+            self._r(("Part I", "Chapter 1", "Section 1.1"), 2, 2),
+            self._r(("Part I", "Chapter 2"), 3, 3),
         ]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
         assert "## Test Book" in result
-        assert "- Part I" in result
-        assert "  - Chapter 1" in result
-        assert "    - Section 1.1" in result
-        assert "  - Chapter 2" in result
+        lines = result.splitlines()
+        assert lines[2].startswith("- Part I")
+        assert lines[3].startswith("  - Chapter 1")
+        assert lines[4].startswith("    - Section 1.1")
+        assert lines[5].startswith("  - Chapter 2")
 
     def test_headings_without_own_chunks_are_listed(self):
         """A chapter whose text all sits in subsections still gets its line."""
@@ -2031,25 +2101,25 @@ class TestGetBookStructure:
         mock_book_repo = MagicMock()
         mock_book_repo.get.return_value = self._make_book()
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [
-            ["Overview"],
-            ["Ontology"],
-            ["Vocabularies", "Data catalogs"],
-            ["Vocabularies", "Discovery", "Data catalogs"],
-            ["Ontology", "Before we get started"],
+        mock_chunk_repo.get_section_ranges.return_value = [
+            self._r(("Overview",), 0, 0),
+            self._r(("Ontology",), 1, 1),
+            self._r(("Vocabularies", "Data catalogs"), 2, 2),
+            self._r(("Vocabularies", "Discovery", "Data catalogs"), 3, 3),
+            self._r(("Ontology", "Before we get started"), 4, 4),
         ]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 
         assert result.splitlines()[2:] == [
-            "- Overview",
-            "- Ontology",
-            "- Vocabularies",
-            "  - Data catalogs",
-            "  - Discovery",
-            "    - Data catalogs",
-            "- Ontology",
-            "  - Before we get started",
+            "- Overview (seq 0\u20130, 1 chunk)",
+            "- Ontology (seq 1\u20131, 1 chunk)",
+            "- Vocabularies (seq 2\u20133, 2 chunks)",
+            "  - Data catalogs (seq 2\u20132, 1 chunk)",
+            "  - Discovery (seq 3\u20133, 1 chunk)",
+            "    - Data catalogs (seq 3\u20133, 1 chunk)",
+            "- Ontology (seq 4\u20134, 1 chunk)",
+            "  - Before we get started (seq 4\u20134, 1 chunk)",
         ]
 
     def test_book_structure_header_contains_title(self):
@@ -2060,7 +2130,7 @@ class TestGetBookStructure:
         mock_book_repo.get.return_value = self._make_book(title="Learning Python")
 
         mock_chunk_repo = MagicMock()
-        mock_chunk_repo.get_section_structure.return_value = [["Chapter 1"]]
+        mock_chunk_repo.get_section_ranges.return_value = [self._r(("Chapter 1",), 0, 0)]
 
         result = _get_book_structure_impl("abc123", mock_book_repo, mock_chunk_repo)
 

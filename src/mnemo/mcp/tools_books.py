@@ -12,10 +12,21 @@ from fastmcp import Context
 from fastmcp.dependencies import CurrentContext
 from mcp.types import ToolAnnotations
 
-from mnemo.mcp._deps import make_book_repo, make_chunk_repo, make_search_service
+from mnemo.mcp._deps import (
+    make_book_repo,
+    make_chunk_repo,
+    make_search_service,
+    make_summary_repo,
+)
 from mnemo.mcp.server import mcp
 from mnemo.search import SearchService
-from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+from mnemo.storage import (
+    BookRepository,
+    ChunkRepository,
+    SummaryRepository,
+    get_connection,
+    init_db,
+)
 
 if TYPE_CHECKING:
     from mnemo.services.book_service import IntakeOutcome
@@ -122,6 +133,7 @@ def _remove_book_impl(
     book_repo: BookRepository | None = None,
     chunk_repo: ChunkRepository | None = None,
     search_service: SearchService | None = None,
+    summary_repo: SummaryRepository | None = None,
 ) -> str:
     """Remove book implementation - see remove_book for docs."""
     logger.info(f"remove_book: book_id={book_id}")
@@ -141,6 +153,7 @@ def _remove_book_impl(
 
         # Get chunk count before deletion
         chunk_count = chunk_repo.count_by_book(book_id)
+        summary_count = summary_repo.count_book_summaries(book_id) if summary_repo else 0
 
         # Perform deletion via existing pipeline
         from mnemo.ingest import remove_book as pipeline_remove
@@ -153,9 +166,10 @@ def _remove_book_impl(
 
         # Return success message with deleted book info
         authors_str = ", ".join(book.authors) if book.authors else "Unknown"
+        summaries = f", {summary_count} saved summaries deleted" if summary_count else ""
         return (
             f"Removed: {book.title} by {authors_str} "
-            f"(ID: `{book.id}`) - {chunk_count} chunks deleted"
+            f"(ID: `{book.id}`) - {chunk_count} chunks deleted{summaries}"
         )
 
     except Exception as e:
@@ -314,7 +328,9 @@ async def add_book(
 def remove_book(book_id: str) -> str:
     """Remove a book from your library.
 
-    Permanently deletes the book, all its chunks, and search vectors.
+    Permanently deletes the book, all its chunks, search vectors, and its saved
+    summaries and reading positions. Summaries can't be rebuilt from the file, so
+    warn the user before removing a book that has them (see list_reading).
     This action cannot be undone. The original EPUB file on disk is not affected.
 
     Returns confirmation with deleted book details, or an error message starting with
@@ -328,6 +344,7 @@ def remove_book(book_id: str) -> str:
         make_book_repo(),
         make_chunk_repo(),
         make_search_service(),
+        make_summary_repo(),
     )
 
 

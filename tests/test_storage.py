@@ -21,6 +21,11 @@ import pytest
 
 from mnemo.models import Book, Chunk, ContentType
 from mnemo.storage.database import get_connection, init_db
+from mnemo.storage.migrations import (
+    _migration_009_add_summaries,
+    _migration_010_add_overview_fingerprint,
+    _migration_011_add_position_fingerprint,
+)
 from mnemo.storage.repository import BookRepository, ChunkRepository
 
 
@@ -165,25 +170,25 @@ class TestSchemaVersion:
         conn.close()
 
     def test_fresh_db_at_latest_version(self, db_path: Path):
-        """Fresh database should be stamped at version 8 after init_db."""
+        """Fresh database should be stamped at version 11 after init_db."""
         import sqlite3
 
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         assert row is not None
-        assert row[0] == 8
+        assert row[0] == 11
         conn.close()
 
     def test_versioned_db_idempotent(self, db_path: Path):
-        """Calling init_db twice should leave schema_version = 8 with exactly one row."""
+        """Calling init_db twice should leave schema_version = 10 with exactly one row."""
         import sqlite3
 
         init_db(db_path)
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 11
         count = conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
         assert count == 1
         conn.close()
@@ -221,7 +226,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 11
         conn.close()
 
     def test_partial_legacy_db_migrated(self, db_path: Path):
@@ -276,7 +281,7 @@ class TestSchemaVersion:
         assert "description" in columns
         assert "collection" in columns
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 11
         conn.close()
 
     def test_migration_005_copies_epub_path_to_file_path(self, db_path: Path):
@@ -341,7 +346,7 @@ class TestSchemaVersion:
         row = conn.execute("SELECT file_path FROM books WHERE id = 'abc123'").fetchone()
         assert row[0] == "/path/to/book.epub"
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 8
+        assert version == 11
         conn.close()
 
 
@@ -449,7 +454,7 @@ class TestMigration008ChunkLeadIn:
 
         conn = sqlite3.connect(db_path)
         assert conn.execute("SELECT lead_in FROM chunks").fetchall() == [(0,)]
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 8
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         conn.close()
 
     def test_lead_in_round_trips(
@@ -1400,101 +1405,6 @@ class TestFTSSyncTriggers:
         assert len(results) == 0
 
 
-class TestChunkRepositoryGetSectionStructure:
-    """Tests for ChunkRepository.get_section_structure method."""
-
-    @pytest.fixture
-    def db_with_structured_chunks(self, conn, book_repo, chunk_repo, sample_book):
-        """Set up a book with chunks having known section_paths."""
-        book_repo.add(sample_book)
-
-        # Insert chunks with various section_paths (some duplicated, some empty)
-        chunks = [
-            Chunk(
-                id=str(uuid.uuid4()),
-                book_id=sample_book.id,
-                content="Intro content",
-                content_type=ContentType.TEXT,
-                token_count=10,
-                section_path=["Part I", "Chapter 1"],
-                sections=["Chapter 1"],
-                sequence=0,
-            ),
-            Chunk(
-                id=str(uuid.uuid4()),
-                book_id=sample_book.id,
-                content="More intro content",
-                content_type=ContentType.TEXT,
-                token_count=10,
-                section_path=["Part I", "Chapter 1"],  # duplicate path
-                sections=["Chapter 1"],
-                sequence=1,
-            ),
-            Chunk(
-                id=str(uuid.uuid4()),
-                book_id=sample_book.id,
-                content="Section 1.1 content",
-                content_type=ContentType.TEXT,
-                token_count=10,
-                section_path=["Part I", "Chapter 1", "Section 1.1"],
-                sections=["Chapter 1", "Section 1.1"],
-                sequence=2,
-            ),
-            Chunk(
-                id=str(uuid.uuid4()),
-                book_id=sample_book.id,
-                content="Chapter 2 content",
-                content_type=ContentType.TEXT,
-                token_count=10,
-                section_path=["Part I", "Chapter 2"],
-                sections=["Chapter 2"],
-                sequence=3,
-            ),
-            Chunk(
-                id=str(uuid.uuid4()),
-                book_id=sample_book.id,
-                content="No section content",
-                content_type=ContentType.TEXT,
-                token_count=10,
-                section_path=[],  # empty path — should be excluded
-                sections=[],
-                sequence=4,
-            ),
-        ]
-        chunk_repo.add_many(chunks)
-        return sample_book
-
-    def test_get_section_structure_returns_unique_paths_in_order(
-        self, chunk_repo, db_with_structured_chunks
-    ):
-        """get_section_structure returns unique non-empty paths in reading order."""
-        book_id = db_with_structured_chunks.id
-        result = chunk_repo.get_section_structure(book_id)
-
-        # Should have 3 unique non-empty paths (duplicates collapsed, empty excluded)
-        assert len(result) == 3
-        assert result[0] == ["Part I", "Chapter 1"]
-        assert result[1] == ["Part I", "Chapter 1", "Section 1.1"]
-        assert result[2] == ["Part I", "Chapter 2"]
-
-    def test_get_section_structure_excludes_empty_paths(
-        self, chunk_repo, db_with_structured_chunks
-    ):
-        """Chunks with section_path=[] are excluded from structure."""
-        book_id = db_with_structured_chunks.id
-        result = chunk_repo.get_section_structure(book_id)
-
-        # No empty lists in result
-        assert [] not in result
-        assert all(len(sp) > 0 for sp in result)
-
-    def test_get_section_structure_empty_book(self, chunk_repo, book_repo, sample_book):
-        """Book with no chunks returns empty list."""
-        book_repo.add(sample_book)
-        result = chunk_repo.get_section_structure(sample_book.id)
-        assert result == []
-
-
 class TestBookRepositoryCollection:
     """Tests for BookRepository collection field support."""
 
@@ -1602,3 +1512,165 @@ class TestBookRepositoryCollection:
         """list_by_collection returns empty list for unknown collection."""
         result = book_repo.list_by_collection("Nonexistent")
         assert result == []
+
+
+SUMMARY_TABLES = ("section_summaries", "book_overviews", "reading_progress")
+SUMMARY_INDEXES = (
+    "idx_section_summaries_book",
+    "idx_book_overviews_book",
+    "idx_reading_progress_book",
+)
+
+
+def _summary_schema(db: Path) -> dict[str, object]:
+    """Columns per table (ALTER rewrites CREATE text) and index SQL."""
+    conn = get_connection(db)
+    try:
+        names = SUMMARY_TABLES + SUMMARY_INDEXES
+        rows = conn.execute(
+            f"SELECT name, type, sql FROM sqlite_master "
+            f"WHERE name IN ({','.join('?' * len(names))})",
+            names,
+        ).fetchall()
+        schema: dict[str, object] = {}
+        for r in rows:
+            if r["type"] == "table":
+                info = conn.execute(f"PRAGMA table_info({r['name']})").fetchall()
+                schema[r["name"]] = [tuple(c) for c in info]
+            else:
+                schema[r["name"]] = " ".join(r["sql"].split())
+        return schema
+    finally:
+        conn.close()
+
+
+class TestSummarySchema:
+    def test_fresh_db_has_summary_tables(self, tmp_path: Path) -> None:
+        """A fresh DB has the summary tables and indexes at schema version 11."""
+        db = tmp_path / "fresh.db"
+        init_db(db)
+        assert set(_summary_schema(db)) == set(SUMMARY_TABLES + SUMMARY_INDEXES)
+        conn = get_connection(db)
+        try:
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+        finally:
+            conn.close()
+
+    def test_v8_db_migrates_to_same_summary_schema(self, tmp_path: Path) -> None:
+        """Migrations 009-011 must produce the same schema as a fresh DB."""
+        fresh = tmp_path / "fresh.db"
+        init_db(fresh)
+        old = tmp_path / "old.db"
+        init_db(old)
+        conn = get_connection(old)
+        try:
+            for table in SUMMARY_TABLES:
+                conn.execute(f"DROP TABLE {table}")
+            conn.commit()
+            assert _summary_schema(old) == {}
+            # Direct call: init_db would recreate the tables from _SCHEMA_SQL first.
+            _migration_009_add_summaries(conn)
+            _migration_010_add_overview_fingerprint(conn)
+            _migration_011_add_position_fingerprint(conn)
+            conn.commit()
+        finally:
+            conn.close()
+        assert _summary_schema(old) == _summary_schema(fresh)
+
+    def test_v9_db_gains_overview_fingerprint(self, tmp_path: Path) -> None:
+        """A library stamped 9 by the original 009 migrates to latest and saves overviews."""
+        from mnemo.services.summary_service import build_view, save_overview
+        from mnemo.storage import SummaryRepository
+
+        db = tmp_path / "v9.db"
+        init_db(db)
+        conn = get_connection(db)
+        try:
+            for table in SUMMARY_TABLES:
+                conn.execute(f"DROP TABLE {table}")
+            _migration_009_add_summaries(conn)
+            conn.execute("UPDATE schema_version SET version = 9")
+            conn.commit()
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(book_overviews)")}
+            assert "through_fingerprint" not in cols
+        finally:
+            conn.close()
+
+        init_db(db)
+        fresh = tmp_path / "fresh.db"
+        init_db(fresh)
+        assert _summary_schema(db) == _summary_schema(fresh)
+
+        conn = get_connection(db)
+        try:
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+            books, chunks = BookRepository(conn), ChunkRepository(conn)
+            books.add(Book(id="abc123", title="T", file_hash="f" * 64))
+            chunks.add_many(
+                [
+                    Chunk(
+                        book_id="abc123",
+                        content=f"c{i}",
+                        token_count=5,
+                        section_path=["Ch 1"],
+                        sequence=i,
+                    )
+                    for i in range(3)
+                ]
+            )
+            summaries = SummaryRepository(conn)
+            save_overview("abc123", "fiction", 2, "cast", chunk_repo=chunks, summary_repo=summaries)
+            view = build_view(
+                "abc123",
+                "fiction",
+                through=2,
+                book_repo=books,
+                chunk_repo=chunks,
+                summary_repo=summaries,
+            )
+            assert view.overview is not None and view.overview.content == "cast"
+            assert not view.overview_stale
+        finally:
+            conn.close()
+
+    def test_v10_db_gains_position_fingerprint(self, tmp_path: Path) -> None:
+        """A library at 10 gains reading_progress.through_fingerprint; old rows read ''."""
+        from mnemo.storage import SummaryRepository
+
+        db = tmp_path / "v10.db"
+        init_db(db)
+        conn = get_connection(db)
+        try:
+            conn.execute("DROP TABLE reading_progress")
+            _migration_009_add_summaries(conn)
+            conn.execute(
+                "INSERT INTO reading_progress VALUES ('p', 'abc123', 'fiction', '[]', 4, ?)",
+                ("2026-11-01T00:00:00+00:00",),
+            )
+            conn.execute("UPDATE schema_version SET version = 10")
+            conn.commit()
+        finally:
+            conn.close()
+
+        init_db(db)
+        fresh = tmp_path / "fresh.db"
+        init_db(fresh)
+        assert _summary_schema(db) == _summary_schema(fresh)
+        conn = get_connection(db)
+        try:
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+            p = SummaryRepository(conn).latest_position("abc123", "fiction")
+            assert p is not None and p.through_fingerprint == ""
+        finally:
+            conn.close()
+
+    def test_summary_tables_have_no_foreign_keys(self, tmp_path: Path) -> None:
+        """Summary tables carry no REFERENCES clause."""
+        db = tmp_path / "fresh.db"
+        init_db(db)
+        conn = get_connection(db)
+        try:
+            for table in SUMMARY_TABLES:
+                assert conn.execute(f"PRAGMA foreign_key_list({table})").fetchall() == []
+        finally:
+            conn.close()

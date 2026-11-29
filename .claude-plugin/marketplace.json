@@ -1,0 +1,14 @@
+{
+  "name": "mnemo",
+  "owner": {
+    "name": "Joel"
+  },
+  "description": "Skills that drive the mnemo book library MCP server.",
+  "plugins": [
+    {
+      "name": "mnemo",
+      "source": "./plugin",
+      "description": "Summarize fiction, outline non-fiction and map reference books, kept in mnemo as you read."
+    }
+  ]
+}

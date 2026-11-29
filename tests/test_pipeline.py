@@ -7,9 +7,16 @@ from unittest.mock import patch
 
 import pytest
 
-from mnemo.ingest import NothingToEmbed, Stored, store_book
+from mnemo.ingest import NothingToEmbed, Stored, remove_book, store_book
 from mnemo.parsing import hash_file, parse_book
-from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+from mnemo.storage import (
+    BookRepository,
+    ChunkRepository,
+    SummaryRepository,
+    get_connection,
+    init_db,
+)
+from mnemo.storage.summaries import new_position, new_section_summary
 from tests.fixtures.docx_factory import create_test_docx
 from tests.fixtures.pdf_factory import create_test_pdf
 
@@ -119,3 +126,98 @@ def test_embedding_outcome_is_returned_not_raised(db: Path, side_effect, status)
 
     assert stored.embedding == status
     assert _books(db) == [(book.id, book.title)]
+
+
+def _summarise(db: Path, book_id: str, content: str = "s") -> None:
+    init_db(db)
+    conn = get_connection(db)
+    try:
+        repo = SummaryRepository(conn)
+        repo.add_section_summary(
+            new_section_summary(
+                book_id=book_id,
+                kind="nonfiction",
+                section_path=("Ch",),
+                label="Ch",
+                start_sequence=0,
+                end_sequence=1,
+                content_fingerprint="f",
+                content=content,
+            )
+        )
+        repo.add_position(
+            new_position(
+                book_id=book_id, kind="nonfiction", section_path=("Ch",), through_sequence=1
+            )
+        )
+    finally:
+        conn.close()
+
+
+def _summary_state(db: Path, book_id: str):
+    conn = get_connection(db)
+    try:
+        repo = SummaryRepository(conn)
+        return (
+            repo.latest_section_summaries(book_id, "nonfiction"),
+            repo.latest_position(book_id, "nonfiction"),
+        )
+    finally:
+        conn.close()
+
+
+def test_store_book_replacing_same_id_keeps_summaries(db: Path):
+    book, blocks = parse_book(SAMPLE)
+    store_book(book, blocks, db_path=db)
+    _summarise(db, book.id)
+
+    store_book(book, blocks, replaces=frozenset({book.id}), db_path=db)
+
+    sections, position = _summary_state(db, book.id)
+    assert len(sections) == 1
+    assert position is not None
+
+
+def test_store_book_replacing_other_id_repoints_summaries(db: Path):
+    book, blocks = parse_book(SAMPLE)
+    old_id = "aaaaaa"
+    assert old_id != book.id
+    store_book(book.model_copy(update={"id": old_id}), blocks, db_path=db)
+    _summarise(db, old_id)
+
+    store_book(book, blocks, replaces=frozenset({old_id}), db_path=db)
+
+    assert len(_summary_state(db, book.id)[0]) == 1
+    assert _summary_state(db, book.id)[1] is not None
+    assert _summary_state(db, old_id) == ([], None)
+
+
+def test_twin_merge_keeps_both_versions(db: Path):
+    book, blocks = parse_book(SAMPLE)
+    old_id = "aaaaaa"
+    twin = book.model_copy(update={"id": old_id, "file_hash": "b" * 64})
+    store_book(twin, blocks, db_path=db)
+    store_book(book, blocks, db_path=db)
+    _summarise(db, old_id, "older")
+    _summarise(db, book.id, "newer")
+
+    store_book(book, blocks, replaces=frozenset({old_id, book.id}), db_path=db)
+
+    conn = get_connection(db)
+    try:
+        rows = conn.execute("SELECT COUNT(*) FROM section_summaries").fetchone()[0]
+    finally:
+        conn.close()
+    assert rows == 2
+    assert [s.content for s in _summary_state(db, book.id)[0]] == ["newer"]
+
+
+def test_remove_book_deletes_summaries_and_readd_is_clean(db: Path):
+    book, blocks = parse_book(SAMPLE)
+    store_book(book, blocks, db_path=db)
+    _summarise(db, book.id)
+
+    assert remove_book(book.id, db_path=db, chroma_path=db.parent / "chroma")
+    store_book(book, blocks, db_path=db)
+
+    assert _summary_state(db, book.id) == ([], None)

@@ -584,7 +584,7 @@ class TestSectionFilterMatchesStructure:
         book, _ = add(create_epub_with_nested_toc(tmp_path / "nested.epub"), temp_db)
         conn = get_connection(temp_db)
         try:
-            paths = ChunkRepository(conn).get_section_structure(book.id)
+            paths = [r.path for r in ChunkRepository(conn).get_section_ranges(book.id)]
         finally:
             conn.close()
         service = SearchService(db_path=temp_db, chroma_path=tmp_path / "chroma")

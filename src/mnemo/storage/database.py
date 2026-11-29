@@ -75,6 +75,41 @@ END;
 CREATE INDEX IF NOT EXISTS idx_chunks_book_id ON chunks(book_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_content_type ON chunks(content_type);
 CREATE INDEX IF NOT EXISTS idx_chunks_sequence ON chunks(book_id, sequence);
+
+-- Summaries: deliberately no FK to books
+CREATE TABLE IF NOT EXISTS section_summaries (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    label TEXT NOT NULL,
+    start_sequence INTEGER NOT NULL,
+    end_sequence INTEGER NOT NULL,
+    content_fingerprint TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_section_summaries_book ON section_summaries(book_id, kind);
+CREATE TABLE IF NOT EXISTS book_overviews (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    through_sequence INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    through_fingerprint TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_book_overviews_book ON book_overviews(book_id, kind);
+CREATE TABLE IF NOT EXISTS reading_progress (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    through_sequence INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    through_fingerprint TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_reading_progress_book ON reading_progress(book_id, kind);
 """
 
 

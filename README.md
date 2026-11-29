@@ -53,9 +53,11 @@ def test_subtraction():
 - **Degrades honestly** — with no embedding endpoint configured, books still
   index and search falls back to keyword-only. A *configured* endpoint that
   fails raises instead of silently returning worse results.
-- **10 MCP tools** — search, section outlines, contiguous chunk reads, add /
-  remove / reindex, metadata edits, and enrichment from Google Books and Open
-  Library.
+- **16 MCP tools** — search, section outlines, contiguous chunk reads, add /
+  remove / reindex, metadata edits, enrichment from Google Books and Open
+  Library, and stored book summaries with reading positions.
+- **Book summaries** — a Claude Code plugin with skills for spoiler-safe fiction
+  recaps, non-fiction outlines and reference maps, saved in mnemo as you read.
 - **Collections** — group related books (`--collection "ERCOT Nodal Protocols"`)
   and scope searches to one group.
 - **Intake checks** — duplicate detection by file hash, ISBN checksum
@@ -166,11 +168,14 @@ mnemo reindex                         # re-parse and re-embed everything
 mnemo export book-paths.txt           # one source path per line, for re-import
 mnemo backup ~/mnemo-backup.tar.gz
 mnemo restore ~/mnemo-backup.tar.gz --force
+mnemo summary show 10b05d --kind fiction   # stored recap; --through N stops earlier
+mnemo summary export 10b05d --kind nonfiction -o ddia.md
+mnemo reading                         # reading positions and reference maps
 mnemo serve                           # MCP server over STDIO (blocks)
 ```
 
-Every command except `export` and `serve` takes `--json`; `mnemo <command> --help`
-has the full flag list. `mnemo migrate-cosine` moves an older vector collection from
+Every command except `export`, `summary show`, `summary export` and `serve` takes
+`--json`; `mnemo <command> --help` has the full flag list. `mnemo migrate-cosine` moves an older vector collection from
 L2 to cosine distance without re-embedding, and is idempotent.
 
 ## Use from Claude
@@ -203,9 +208,40 @@ For Claude Desktop, add it to `claude_desktop_config.json` (on macOS,
 }
 ```
 
-The server exposes ten tools: `search_books`, `get_book_structure`,
+The server exposes sixteen tools: `search_books`, `get_book_structure`,
 `get_book_chunks`, `list_available_books`, `get_book_info`, `add_book`,
-`remove_book`, `reindex_all_books`, `update_book_metadata`, `enrich_book`.
+`remove_book`, `reindex_all_books`, `update_book_metadata`, `enrich_book`, and
+the summary tools `save_section_summary`, `save_book_overview`, `get_summaries`,
+`set_reading_position`, `list_reading`, `delete_summaries`.
+
+## Book summaries
+
+This repo is also a Claude Code plugin marketplace. With the mnemo MCP server
+registered, install the plugin in Claude Code:
+
+```text
+/plugin marketplace add jtmcn/mnemo
+/plugin install mnemo@mnemo
+```
+
+It adds three skills, one per kind of book:
+
+- **`summarize-fiction`** — chapter-by-chapter summaries, a cast list and a
+  recap, never past the point you say you've reached.
+- **`outline-nonfiction`** — each chapter's main point and how it builds on
+  the earlier ones.
+- **`map-reference`** — a skimmed map of what's where in a spec or manual,
+  extended as you visit sections.
+
+For example, tell Claude "I just finished chapter 9 of *The Left Hand of
+Darkness*, catch me up before book club". The skill summarizes chapters 1–9
+that aren't saved yet, one at a time, and saves each to mnemo. It updates the
+overview and your reading position, then gives you the story so far, the cast,
+and the last two chapters in full. Next time it only adds the new chapters.
+Summaries live in `mnemo.db`, so they survive reindexing (a summary whose text
+changed is flagged as possibly stale, not deleted) and are included in
+`mnemo backup`. Read them without Claude with `mnemo summary show` and
+`mnemo reading`.
 
 ## Data
 
@@ -213,7 +249,7 @@ Created on first run, not currently configurable:
 
 | Path | Contents |
 | --- | --- |
-| `~/.mnemo/mnemo.db` | SQLite: books, chunks, FTS5 index |
+| `~/.mnemo/mnemo.db` | SQLite: books, chunks, FTS5 index, summaries, reading positions |
 | `~/.mnemo/chroma` | ChromaDB vectors |
 
 Source book files are read in place and never copied or modified; `mnemo remove`

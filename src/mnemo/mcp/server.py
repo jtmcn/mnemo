@@ -30,6 +30,7 @@ mcp = FastMCP(f"mnemo v{__version__}")
 import mnemo.mcp.tools_books  # noqa: F401, E402
 import mnemo.mcp.tools_metadata  # noqa: F401, E402
 import mnemo.mcp.tools_search  # noqa: F401, E402
+import mnemo.mcp.tools_summaries  # noqa: F401, E402
 
 DEFAULT_VECTOR_IDLE_SECONDS = 300.0
 # threading.Timer overflows beyond TIMEOUT_MAX; a year already means "never unload".

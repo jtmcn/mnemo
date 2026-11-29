@@ -1,0 +1,12 @@
+{
+  "name": "mnemo",
+  "version": "5.1.0",
+  "description": "Skills for book summaries kept in mnemo: spoiler-safe fiction recaps, non-fiction outlines and reference maps. Requires the mnemo MCP server.",
+  "author": {
+    "name": "Joel"
+  },
+  "homepage": "https://github.com/jtmcn/mnemo",
+  "repository": "https://github.com/jtmcn/mnemo",
+  "license": "MIT",
+  "keywords": ["books", "summaries", "reading", "mcp"]
+}
