@@ -8,6 +8,7 @@
   - MINOR (x.Y.0): new features, backward-compatible
   - MAJOR (X.0.0): breaking changes
 - Current version: 5.1.0
+- `plugin/.claude-plugin/plugin.json` carries the same version. Bump it with `pyproject.toml`; a test fails if they differ.
 
 ## Saffron
 
