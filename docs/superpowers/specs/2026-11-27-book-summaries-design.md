@@ -66,10 +66,11 @@ later, ask for a recap any time.
   deleted. On a key collision the newer row wins, and the older one stays as a
   version. No Reindex Report change. *(Builder-check call: two byte-identical
   files that both have summaries is rare enough to not need anything more.)*
-- **Migrations:** migration 009 adds the three tables, and migration 010 adds
-  `book_overviews.through_fingerprint`. Don't edit shipped ones. The
+- **Migrations:** migration 009 adds the three tables, migration 010 adds
+  `book_overviews.through_fingerprint`, and migration 011 adds
+  `reading_progress.through_fingerprint`. Don't edit shipped ones. The
   `migrations` gate requires a migrated legacy DB to match a fresh one, so
-  `_SCHEMA_SQL` and migrations 009–010 must create identical tables.
+  `_SCHEMA_SQL` and migrations 009–011 must create identical tables.
 - **Sync-friendly:** every row has a creation timestamp, rows are append-only
   (new versions, not overwrites), and keys use the book `id`. The id is a hash of
   file bytes, title and author, so it's the same on two machines for the same file.
@@ -113,7 +114,7 @@ call.)*
   learn the ranges that `get_book_chunks` and `save_section_summary` need. This
   is an additive change to the outline output.
 
-### Data model (migrations 009–010)
+### Data model (migrations 009–011)
 
 `section_summaries`, append-only, with the latest row per key winning:
 
@@ -142,13 +143,17 @@ non-fiction, "what this book argues"; for reference, the map's front page.
 | `through_fingerprint` | SHA-256 of chunk `through_sequence` when saved (migration 010); a mismatch marks the overview possibly stale |
 
 `reading_progress`, append-only, with the latest per `(book_id, kind)` winning:
-`id`, `book_id`, `kind`, `section_path`, `through_sequence`, `created_at`.
+`id`, `book_id`, `kind`, `section_path`, `through_sequence`, `created_at`, and
+`through_fingerprint` (SHA-256 of chunk `through_sequence` when saved; migration 011).
 
 - **`section_path` is the truth; `through_sequence` is a cache.** On fetch, if
   `section_path` still exists, the position is its last chunk. If it doesn't
   exist (because the outline changed on reindex), show the position as
   "uncertain" and ask the user. Never fall back silently to the stored sequence,
-  since sequences shift when the parser changes. *(Builder-check call.)*
+  since sequences shift when the parser changes. *(Builder-check call.)* A book
+  without headings (empty path), or a heading that repeats, has no unique section
+  to follow: the position is trusted only where the chunk matches
+  `through_fingerprint`, and is uncertain otherwise.
 - **Reference books don't use `reading_progress`.** Their coverage is the set of
   saved section summaries. `list_reading` shows "N of M sections mapped" for
   them. *(Builder-check call.)*

@@ -365,18 +365,30 @@ def remove(
 ) -> None:
     """Remove a book from the library.
 
-    Deletes the book and all its chunks and vectors.
+    Deletes the book, its chunks and vectors, and its saved summaries and
+    reading positions.
     """
     from mnemo.ingest import remove_book
+    from mnemo.storage import SummaryRepository, get_connection, init_db
+
+    init_db()
+    conn = get_connection()
+    try:
+        summary_count = SummaryRepository(conn).count_book_summaries(book_id)
+    finally:
+        conn.close()
 
     result = remove_book(book_id)
 
     if json_output:
-        print(json.dumps({"removed": result, "book_id": book_id}))
+        print(
+            json.dumps({"removed": result, "book_id": book_id, "summaries_deleted": summary_count})
+        )
         return
 
     if result:
-        console.print(f"[green]Removed:[/green] {escape(book_id)}")
+        extra = f" ({summary_count} saved summaries deleted)" if summary_count else ""
+        console.print(f"[green]Removed:[/green] {escape(book_id)}{extra}")
     else:
         console.print(f"[yellow]Book not found (already removed?): {escape(book_id)}[/yellow]")
 

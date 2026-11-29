@@ -24,6 +24,7 @@ from mnemo.storage.database import get_connection, init_db
 from mnemo.storage.migrations import (
     _migration_009_add_summaries,
     _migration_010_add_overview_fingerprint,
+    _migration_011_add_position_fingerprint,
 )
 from mnemo.storage.repository import BookRepository, ChunkRepository
 
@@ -169,14 +170,14 @@ class TestSchemaVersion:
         conn.close()
 
     def test_fresh_db_at_latest_version(self, db_path: Path):
-        """Fresh database should be stamped at version 10 after init_db."""
+        """Fresh database should be stamped at version 11 after init_db."""
         import sqlite3
 
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         assert row is not None
-        assert row[0] == 10
+        assert row[0] == 11
         conn.close()
 
     def test_versioned_db_idempotent(self, db_path: Path):
@@ -187,7 +188,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 10
+        assert version == 11
         count = conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
         assert count == 1
         conn.close()
@@ -225,7 +226,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 10
+        assert version == 11
         conn.close()
 
     def test_partial_legacy_db_migrated(self, db_path: Path):
@@ -280,7 +281,7 @@ class TestSchemaVersion:
         assert "description" in columns
         assert "collection" in columns
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 10
+        assert version == 11
         conn.close()
 
     def test_migration_005_copies_epub_path_to_file_path(self, db_path: Path):
@@ -345,7 +346,7 @@ class TestSchemaVersion:
         row = conn.execute("SELECT file_path FROM books WHERE id = 'abc123'").fetchone()
         assert row[0] == "/path/to/book.epub"
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 10
+        assert version == 11
         conn.close()
 
 
@@ -453,7 +454,7 @@ class TestMigration008ChunkLeadIn:
 
         conn = sqlite3.connect(db_path)
         assert conn.execute("SELECT lead_in FROM chunks").fetchall() == [(0,)]
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         conn.close()
 
     def test_lead_in_round_trips(
@@ -1545,18 +1546,18 @@ def _summary_schema(db: Path) -> dict[str, object]:
 
 class TestSummarySchema:
     def test_fresh_db_has_summary_tables(self, tmp_path: Path) -> None:
-        """A fresh DB has the summary tables and indexes at schema version 10."""
+        """A fresh DB has the summary tables and indexes at schema version 11."""
         db = tmp_path / "fresh.db"
         init_db(db)
         assert set(_summary_schema(db)) == set(SUMMARY_TABLES + SUMMARY_INDEXES)
         conn = get_connection(db)
         try:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
         finally:
             conn.close()
 
     def test_v8_db_migrates_to_same_summary_schema(self, tmp_path: Path) -> None:
-        """Migrations 009 and 010 must produce the same schema as a fresh DB."""
+        """Migrations 009-011 must produce the same schema as a fresh DB."""
         fresh = tmp_path / "fresh.db"
         init_db(fresh)
         old = tmp_path / "old.db"
@@ -1570,13 +1571,14 @@ class TestSummarySchema:
             # Direct call: init_db would recreate the tables from _SCHEMA_SQL first.
             _migration_009_add_summaries(conn)
             _migration_010_add_overview_fingerprint(conn)
+            _migration_011_add_position_fingerprint(conn)
             conn.commit()
         finally:
             conn.close()
         assert _summary_schema(old) == _summary_schema(fresh)
 
     def test_v9_db_gains_overview_fingerprint(self, tmp_path: Path) -> None:
-        """A library stamped 9 by the original 009 migrates to 10 and saves overviews."""
+        """A library stamped 9 by the original 009 migrates to latest and saves overviews."""
         from mnemo.services.summary_service import build_view, save_overview
         from mnemo.storage import SummaryRepository
 
@@ -1601,7 +1603,7 @@ class TestSummarySchema:
 
         conn = get_connection(db)
         try:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 10
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
             books, chunks = BookRepository(conn), ChunkRepository(conn)
             books.add(Book(id="abc123", title="T", file_hash="f" * 64))
             chunks.add_many(
@@ -1628,6 +1630,37 @@ class TestSummarySchema:
             )
             assert view.overview is not None and view.overview.content == "cast"
             assert not view.overview_stale
+        finally:
+            conn.close()
+
+    def test_v10_db_gains_position_fingerprint(self, tmp_path: Path) -> None:
+        """A library at 10 gains reading_progress.through_fingerprint; old rows read ''."""
+        from mnemo.storage import SummaryRepository
+
+        db = tmp_path / "v10.db"
+        init_db(db)
+        conn = get_connection(db)
+        try:
+            conn.execute("DROP TABLE reading_progress")
+            _migration_009_add_summaries(conn)
+            conn.execute(
+                "INSERT INTO reading_progress VALUES ('p', 'abc123', 'fiction', '[]', 4, ?)",
+                ("2026-11-01T00:00:00+00:00",),
+            )
+            conn.execute("UPDATE schema_version SET version = 10")
+            conn.commit()
+        finally:
+            conn.close()
+
+        init_db(db)
+        fresh = tmp_path / "fresh.db"
+        init_db(fresh)
+        assert _summary_schema(db) == _summary_schema(fresh)
+        conn = get_connection(db)
+        try:
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+            p = SummaryRepository(conn).latest_position("abc123", "fiction")
+            assert p is not None and p.through_fingerprint == ""
         finally:
             conn.close()
 

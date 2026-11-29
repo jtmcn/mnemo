@@ -110,6 +110,15 @@ def _migration_010_add_overview_fingerprint(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migration_011_add_position_fingerprint(conn: sqlite3.Connection) -> None:
+    """Add through_fingerprint to reading_progress; '' means unverifiable."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(reading_progress)")}
+    if cols and "through_fingerprint" not in cols:
+        conn.execute(
+            "ALTER TABLE reading_progress ADD COLUMN through_fingerprint TEXT NOT NULL DEFAULT ''"
+        )
+
+
 # Ordered list of (version_number, migration_function)
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001_add_epub_path),
@@ -122,9 +131,10 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (8, _migration_008_add_chunk_lead_in),
     (9, _migration_009_add_summaries),
     (10, _migration_010_add_overview_fingerprint),
+    (11, _migration_011_add_position_fingerprint),
 ]
 
-LATEST_VERSION: int = MIGRATIONS[-1][0]  # 10
+LATEST_VERSION: int = MIGRATIONS[-1][0]  # 11
 
 # --- Version helpers ---
 

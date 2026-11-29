@@ -237,11 +237,22 @@ def test_set_position_empty_path_needs_valid_sequence(chunk_repo, summary_repo) 
     assert (p.section_path, p.through_sequence) == ((), 2)
 
 
-def test_resolve_empty_path_by_stored_sequence() -> None:
-    p = new_position(book_id=BOOK, kind="fiction", section_path=(), through_sequence=4)
-    ranges = [SectionRange(("Ch 1",), 0, 9, 10)]
-    assert resolve_position(p, ranges, last_sequence=9) == ResolvedPosition((), 4, False)
-    assert resolve_position(p, ranges, last_sequence=3) == ResolvedPosition((), None, True)
+def test_resolve_empty_path_trusts_only_a_matching_fingerprint(
+    conn, chunk_repo, summary_repo
+) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(20)])
+    kw = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    p = set_position(BOOK, "fiction", [], through_sequence=9, **kw)
+    fp = {"fingerprint_at": lambda s: chunk_repo.fingerprint_range(BOOK, s, s)}
+    assert resolve_position(p, [], **fp) == ResolvedPosition((), 9, False)
+    legacy = new_position(book_id=BOOK, kind="fiction", section_path=(), through_sequence=9)
+    assert resolve_position(legacy, [], **fp) == ResolvedPosition((), None, True)
+    # Coarser re-chunk: seq 9 is now the book's end, far past the reader.
+    conn.execute("DELETE FROM chunks")
+    chunk_repo.add_many(
+        [_chunk(i, []).model_copy(update={"content": f"coarse {i}"}) for i in range(10)]
+    )
+    assert resolve_position(p, [], **fp) == ResolvedPosition((), None, True)
 
 
 def test_headingless_book_is_one_untitled_unit(book_repo, chunk_repo, summary_repo) -> None:
@@ -489,14 +500,52 @@ def test_set_position_chapter_with_subsections_is_one_run(chunk_repo, summary_re
     assert p.through_sequence == 2
 
 
-def test_resolve_position_repeated_heading_picks_nearest(chunk_repo) -> None:
+def test_resolve_repeated_heading_by_fingerprint(conn, chunk_repo, summary_repo) -> None:
     _interludes(chunk_repo)
+    kw = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    fp = {"fingerprint_at": lambda s: chunk_repo.fingerprint_range(BOOK, s, s)}
+    for inside, end in ((3, 4), (9, 9)):
+        p = set_position(BOOK, "fiction", ["Interlude"], through_sequence=inside, **kw)
+        ranges = chunk_repo.get_section_ranges(BOOK)
+        assert resolve_position(p, ranges, **fp) == ResolvedPosition(("Interlude",), end, False)
+    # After a re-chunk neither run's end matches: ask rather than guess a later run.
+    p = set_position(BOOK, "fiction", ["Interlude"], through_sequence=3, **kw)
+    conn.execute("UPDATE chunks SET content = 'rechunked ' || sequence")
     ranges = chunk_repo.get_section_ranges(BOOK)
-    for stored, expected in ((4, 4), (5, 4), (9, 9), (12, 9)):
-        p = new_position(
-            book_id=BOOK, kind="fiction", section_path=("Interlude",), through_sequence=stored
-        )
-        assert resolve_position(p, ranges) == ResolvedPosition(("Interlude",), expected, False)
+    assert resolve_position(p, ranges, **fp) == ResolvedPosition(("Interlude",), None, True)
+
+
+def test_bounded_view_asks_after_headingless_rechunk(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    chunk_repo.add_many([_chunk(i, []) for i in range(20)])
+    set_position(
+        BOOK, "fiction", [], through_sequence=9, chunk_repo=chunk_repo, summary_repo=summary_repo
+    )
+    conn.execute("DELETE FROM chunks")
+    chunk_repo.add_many(
+        [_chunk(i, []).model_copy(update={"content": f"coarse {i}"}) for i in range(10)]
+    )
+    repos = _repos(book_repo, chunk_repo, summary_repo)
+    view = build_view(BOOK, "fiction", **repos)
+    assert view.position is not None and view.position.uncertain
+    assert view.uncovered == [] and "Position uncertain" in render_recap(view)
+    (row,) = reading_list(**repos)
+    assert row.label.endswith("(uncertain)") and row.percent is None
+
+
+def test_new_heading_inside_stale_section_reads_uncovered(
+    conn, book_repo, chunk_repo, summary_repo
+) -> None:
+    chunk_repo.add_many([_chunk(i, ["Ch 1"]) for i in range(10)])
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 9)
+    conn.execute(
+        "UPDATE chunks SET section_path = ?, content = 'x' || sequence WHERE sequence >= 5",
+        (json.dumps(["Ch 2"]),),
+    )
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [(u.label, u.start, u.end) for u in view.stale] == [("Ch 1", 0, 4)]
+    assert [(u.label, u.start, u.end) for u in view.uncovered] == [("Ch 2", 5, 9)]
 
 
 def test_reading_list_label_is_full_path(book_repo, chunk_repo, summary_repo) -> None:

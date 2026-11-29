@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS reading_progress (
     kind TEXT NOT NULL,
     section_path TEXT NOT NULL,
     through_sequence INTEGER NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    through_fingerprint TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_reading_progress_book ON reading_progress(book_id, kind);
 """

@@ -58,6 +58,8 @@ class ReadingPosition:
     section_path: tuple[str, ...]
     through_sequence: int
     created_at: datetime
+    # SHA-256 of chunk `through_sequence` when saved; '' when unknown.
+    through_fingerprint: str = ""
 
 
 def new_section_summary(
@@ -110,9 +112,16 @@ def new_position(
     kind: SummaryKind,
     section_path: tuple[str, ...],
     through_sequence: int,
+    through_fingerprint: str = "",
 ) -> ReadingPosition:
     return ReadingPosition(
-        uuid4().hex, book_id, kind, section_path, through_sequence, datetime.now(UTC)
+        uuid4().hex,
+        book_id,
+        kind,
+        section_path,
+        through_sequence,
+        datetime.now(UTC),
+        through_fingerprint,
     )
 
 
@@ -151,6 +160,7 @@ def _position_from_row(r: sqlite3.Row) -> ReadingPosition:
         section_path=tuple(json.loads(r["section_path"])),
         through_sequence=r["through_sequence"],
         created_at=datetime.fromisoformat(r["created_at"]),
+        through_fingerprint=r["through_fingerprint"],
     )
 
 
@@ -241,8 +251,8 @@ class SummaryRepository:
         self.conn.execute(
             """
             INSERT INTO reading_progress (id, book_id, kind, section_path,
-                through_sequence, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                through_sequence, created_at, through_fingerprint)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 p.id,
@@ -251,6 +261,7 @@ class SummaryRepository:
                 json.dumps(list(p.section_path)),
                 p.through_sequence,
                 p.created_at.isoformat(),
+                p.through_fingerprint,
             ),
         )
         if commit:
@@ -337,6 +348,19 @@ class SummaryRepository:
             )
         if commit:
             self.conn.commit()
+
+    def count_book_summaries(self, book_id: str) -> int:
+        """Distinct section summaries saved for a book, across kinds (not versions)."""
+        row = self.conn.execute(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT DISTINCT kind, start_sequence, end_sequence
+                FROM section_summaries WHERE book_id = ?
+            )
+            """,
+            (book_id,),
+        ).fetchone()
+        return int(row[0])
 
     def delete_book(self, book_id: str, *, commit: bool = True) -> None:
         for table in _TABLES:

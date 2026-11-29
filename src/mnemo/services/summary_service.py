@@ -6,6 +6,7 @@ render the `SummaryView` built here.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import get_args
@@ -129,6 +130,10 @@ def _section_runs(ranges: list[SectionRange], path: tuple[str, ...]) -> list[Uni
     return [u for u in units_at_depth(ranges, len(path)) if u.path == path]
 
 
+def _fingerprint_at(chunk_repo: ChunkRepository, book_id: str) -> Callable[[int], str | None]:
+    return lambda seq: chunk_repo.fingerprint_range(book_id, seq, seq)
+
+
 def _nearest(runs: list[Unit], seq: int) -> Unit:
     # Ties go to the earlier run, which can't overshoot a fiction reader.
     return min(runs, key=lambda u: (abs(u.end - seq), u.end))
@@ -139,20 +144,32 @@ def _run_list(runs: list[Unit]) -> str:
 
 
 def resolve_position(
-    p: ReadingPosition, ranges: list[SectionRange], *, last_sequence: int | None = None
+    p: ReadingPosition,
+    ranges: list[SectionRange],
+    *,
+    fingerprint_at: Callable[[int], str | None],
 ) -> ResolvedPosition:
     """Resolve a stored position against the current outline.
 
-    An empty stored path has no heading to follow, so it trusts the stored sequence.
+    A unique heading resolves to its section's end. With no heading, or a heading
+    that repeats, only a chunk matching the saved fingerprint is trusted; sequences
+    shift on re-chunk, so anything else is uncertain.
     """
+
+    def matches(seq: int) -> bool:
+        return p.through_fingerprint != "" and fingerprint_at(seq) == p.through_fingerprint
+
     if not p.section_path:
-        if last_sequence is not None and p.through_sequence > last_sequence:
-            return ResolvedPosition((), None, True)
-        return ResolvedPosition((), p.through_sequence, False)
+        if matches(p.through_sequence):
+            return ResolvedPosition((), p.through_sequence, False)
+        return ResolvedPosition((), None, True)
     runs = _section_runs(ranges, p.section_path)
-    if not runs:
-        return ResolvedPosition(p.section_path, None, True)
-    return ResolvedPosition(p.section_path, _nearest(runs, p.through_sequence).end, False)
+    if len(runs) == 1:
+        return ResolvedPosition(p.section_path, runs[0].end, False)
+    hits = [u for u in runs if matches(u.end)]
+    if len(hits) == 1:
+        return ResolvedPosition(p.section_path, hits[0].end, False)
+    return ResolvedPosition(p.section_path, None, True)
 
 
 def _same_section(stale: SectionSummary, fresh: SectionSummary, ranges: list[SectionRange]) -> bool:
@@ -209,6 +226,15 @@ def _bounded_end(e: SummaryEntry, ranges: list[SectionRange], *, fiction: bool) 
     return run.end
 
 
+def _still_covered(s: SectionSummary, ranges: list[SectionRange], units: list[Unit]) -> set[int]:
+    """Sequences a stale summary's section still holds, so new sections read as uncovered."""
+    if s.section_path:
+        runs = _section_runs(ranges, s.section_path)
+    else:
+        runs = [u for u in units if not u.path]
+    return {seq for u in runs for seq in range(u.start, u.end + 1)}
+
+
 def _pick_overview(
     book_id: str,
     kind: SummaryKind,
@@ -251,7 +277,9 @@ def build_view(
     if kind != "reference":
         stored = summary_repo.latest_position(book_id, kind)
         if stored is not None:
-            position = resolve_position(stored, ranges, last_sequence=last)
+            position = resolve_position(
+                stored, ranges, fingerprint_at=_fingerprint_at(chunk_repo, book_id)
+            )
 
     units = _tile(units_at_depth(ranges, depth), last)
     if kind == "fiction" and through is None and position is not None and position.uncertain:
@@ -282,9 +310,11 @@ def build_view(
     fresh: set[int] = set()
     spanned: set[int] = set()
     for e in entries:
-        seqs = range(e.summary.start_sequence, e.summary.end_sequence + 1)
-        spanned.update(seqs)
-        if not e.stale:
+        seqs = set(range(e.summary.start_sequence, e.summary.end_sequence + 1))
+        if e.stale:
+            spanned.update(seqs & _still_covered(e.summary, ranges, units))
+        else:
+            spanned.update(seqs)
             fresh.update(seqs)
 
     uncovered: list[Unit] = []
@@ -487,7 +517,13 @@ def set_position(
         if chunk_repo.fingerprint_range(book_id, through_sequence, through_sequence) is None:
             raise ValueError(f"Sequence {through_sequence} is not in book {book_id}")
         seq = through_sequence
-    position = new_position(book_id=book_id, kind=kind, section_path=path, through_sequence=seq)
+    position = new_position(
+        book_id=book_id,
+        kind=kind,
+        section_path=path,
+        through_sequence=seq,
+        through_fingerprint=chunk_repo.fingerprint_range(book_id, seq, seq) or "",
+    )
     summary_repo.add_position(position)
     return position
 
@@ -508,11 +544,15 @@ def reading_list(
             continue
         count = chunk_repo.count_by_book(p.book_id)
         resolved = resolve_position(
-            p, chunk_repo.get_section_ranges(p.book_id), last_sequence=count - 1
+            p,
+            chunk_repo.get_section_ranges(p.book_id),
+            fingerprint_at=_fingerprint_at(chunk_repo, p.book_id),
         )
         seq = resolved.through_sequence
         percent = (seq + 1) / count if seq is not None and count else None
         label = " > ".join(p.section_path) if p.section_path else f"seq {p.through_sequence}"
+        if resolved.uncertain:
+            label += " (uncertain)"
         rows.append(
             ReadingRow(
                 book.id,
