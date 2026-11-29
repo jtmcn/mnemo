@@ -948,7 +948,7 @@ class TestRemoveBookIntegration:
     def test_remove_book_reports_saved_summaries(self, temp_db):
         """Summaries can't be rebuilt from the file, so the count is reported."""
         from mnemo.mcp.tools_books import _remove_book_impl
-        from mnemo.services.summary_service import save_section_summary
+        from mnemo.services.summary_service import save_overview, save_section_summary
         from mnemo.storage import BookRepository, ChunkRepository, SummaryRepository
 
         conn = temp_db["conn"]
@@ -978,10 +978,14 @@ class TestRemoveBookIntegration:
             summary_repo=summary_repo,
         )
 
+        save_overview(
+            "abc123", "fiction", 2, "cast", chunk_repo=chunk_repo, summary_repo=summary_repo
+        )
+
         with patch("mnemo.ingest.remove_book", return_value=True):
             result = _remove_book_impl("abc123", book_repo, chunk_repo, None, summary_repo)
 
-        assert "3 chunks deleted, 2 saved summaries deleted" in result
+        assert "3 chunks deleted, 3 saved summaries deleted" in result
 
     def test_remove_book_not_found(self, temp_db):
         """Remove nonexistent book returns not-found error."""

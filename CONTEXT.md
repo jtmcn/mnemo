@@ -149,6 +149,7 @@ How far the reader has got in a fiction or non-fiction Book, per `kind`. The
 longer exists after a reindex, the position is *uncertain* and the user is
 asked rather than guessing (a fiction recap then shows nothing). A Book without
 headings stores an empty path; it and a repeated heading are trusted only while
-the chunk at the stored sequence still matches its saved fingerprint. Skills move it forward
-only; naming an earlier point is a recap-only re-read. Reference Books have no
-reading position — their coverage is the set of sections mapped.
+the chunk at the stored sequence still matches its saved fingerprint. Skills
+move it forward only; naming an earlier point is a recap-only re-read.
+Reference Books have no reading position — their coverage is the set of
+sections mapped.

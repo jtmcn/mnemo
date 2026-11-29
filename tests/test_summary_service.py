@@ -548,6 +548,33 @@ def test_new_heading_inside_stale_section_reads_uncovered(
     assert [(u.label, u.start, u.end) for u in view.uncovered] == [("Ch 2", 5, 9)]
 
 
+def test_renamed_heading_stays_stale(conn, book_repo, chunk_repo, summary_repo) -> None:
+    _three_chapters(chunk_repo)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6)
+    conn.execute(
+        "UPDATE chunks SET section_path = ?, content = 'x' || sequence"
+        " WHERE sequence BETWEEN 4 AND 6",
+        (json.dumps(["Chapter Two"]),),
+    )
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [(u.label, u.start, u.end) for u in view.stale] == [("Chapter Two", 4, 6)]
+    assert ("Chapter Two", 4, 6) not in [(u.label, u.start, u.end) for u in view.uncovered]
+
+
+def test_moved_heading_stays_stale(conn, book_repo, chunk_repo, summary_repo) -> None:
+    spans = {"Ch 1": range(0, 10), "Ch 2": range(10, 20)}
+    chunk_repo.add_many([_chunk(i, [name]) for name, seqs in spans.items() for i in seqs])
+    _save(chunk_repo, summary_repo, ("Ch 1",), 0, 9)
+    _save(chunk_repo, summary_repo, ("Ch 2",), 10, 19)
+    # Coarser re-chunk: Ch 1 is 0-4, Ch 2 is 5-9.
+    conn.execute("DELETE FROM chunks")
+    coarse = [_chunk(i, ["Ch 1" if i < 5 else "Ch 2"]) for i in range(10)]
+    chunk_repo.add_many([c.model_copy(update={"content": f"coarse {c.sequence}"}) for c in coarse])
+    view = build_view(BOOK, "nonfiction", **_repos(book_repo, chunk_repo, summary_repo))
+    assert [(u.label, u.start, u.end) for u in view.stale] == [("Ch 1", 0, 4), ("Ch 2", 5, 9)]
+    assert view.uncovered == []
+
+
 def test_reading_list_label_is_full_path(book_repo, chunk_repo, summary_repo) -> None:
     chunk_repo.add_many([_chunk(i, ["Part I", f"Ch {i}"]) for i in range(2)])
     set_position(

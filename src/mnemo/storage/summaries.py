@@ -350,15 +350,18 @@ class SummaryRepository:
             self.conn.commit()
 
     def count_book_summaries(self, book_id: str) -> int:
-        """Distinct section summaries saved for a book, across kinds (not versions)."""
+        """Saved section summaries and overviews for a book, across kinds (not versions)."""
         row = self.conn.execute(
             """
-            SELECT COUNT(*) FROM (
-                SELECT DISTINCT kind, start_sequence, end_sequence
-                FROM section_summaries WHERE book_id = ?
-            )
+            SELECT
+                (SELECT COUNT(*) FROM (
+                    SELECT DISTINCT kind, section_path, start_sequence
+                    FROM section_summaries WHERE book_id = ?))
+              + (SELECT COUNT(*) FROM (
+                    SELECT DISTINCT kind, through_sequence
+                    FROM book_overviews WHERE book_id = ?))
             """,
-            (book_id,),
+            (book_id, book_id),
         ).fetchone()
         return int(row[0])
 

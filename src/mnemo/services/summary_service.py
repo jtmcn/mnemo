@@ -165,6 +165,7 @@ def resolve_position(
         return ResolvedPosition((), None, True)
     runs = _section_runs(ranges, p.section_path)
     if len(runs) == 1:
+        # Accepted gap: a heading that repeated at save time but is unique now.
         return ResolvedPosition(p.section_path, runs[0].end, False)
     hits = [u for u in runs if matches(u.end)]
     if len(hits) == 1:
@@ -226,12 +227,18 @@ def _bounded_end(e: SummaryEntry, ranges: list[SectionRange], *, fiction: bool) 
     return run.end
 
 
-def _still_covered(s: SectionSummary, ranges: list[SectionRange], units: list[Unit]) -> set[int]:
-    """Sequences a stale summary's section still holds, so new sections read as uncovered."""
-    if s.section_path:
-        runs = _section_runs(ranges, s.section_path)
-    else:
-        runs = [u for u in units if not u.path]
+def _stale_span(
+    s: SectionSummary, seqs: set[int], ranges: list[SectionRange], units: list[Unit]
+) -> set[int]:
+    """Where a stale summary's section sits now: its heading's runs if it still
+    exists (it may have moved), else its stored range (it may have been renamed)."""
+    if not s.section_path:
+        # Untitled text a new heading has claimed isn't this summary's any more.
+        untitled = {seq for u in units if not u.path for seq in range(u.start, u.end + 1)}
+        return seqs & untitled
+    runs = _section_runs(ranges, s.section_path)
+    if not runs:
+        return seqs
     return {seq for u in runs for seq in range(u.start, u.end + 1)}
 
 
@@ -312,7 +319,7 @@ def build_view(
     for e in entries:
         seqs = set(range(e.summary.start_sequence, e.summary.end_sequence + 1))
         if e.stale:
-            spanned.update(seqs & _still_covered(e.summary, ranges, units))
+            spanned.update(_stale_span(e.summary, seqs, ranges, units))
         else:
             spanned.update(seqs)
             fresh.update(seqs)
