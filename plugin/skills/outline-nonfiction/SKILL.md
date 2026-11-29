@@ -74,8 +74,14 @@ Call `get_summaries(book_id, "nonfiction", depth, through_sequence=target)`.
   Tell the user and offer to redo them. Don't redo them unless they say yes.
 - `Untitled (seq a–b)` units are text with no heading (front matter, a preface).
   Summarize them with `section_path` `[]` and a label that says what they are
-  (e.g. "Preface (seq 0–4)"), or skip them if they are only copyright pages or a
-  contents list, and say so.
+  (e.g. "Preface (seq 0–4)").
+- **Front matter** (title page, copyright, dedication, contents, author bio,
+  publisher's notes) isn't worth a summary. Mark a run of it skipped in one call:
+  `save_section_summary(book_id, "nonfiction", [], "Front matter", start, end,
+  skipped=True)`, where `start`–`end` spans those units. It then stops showing
+  under Not yet summarized. Say what you skipped. Treat an introduction or
+  foreword by someone other than the author the same way only if the user agrees,
+  or if it's plainly an essay about the book rather than part of it.
 
 For each missing unit, one at a time:
 
@@ -124,8 +130,6 @@ overview as current.
 **Chapter summary** (one per unit):
 
 ```markdown
-**Chapter 3. Storage and Retrieval (seq 88–140)**
-
 Main point: 1–2 sentences.
 Key ideas and terms: bullets, each term with a short definition in the book's words.
 Builds on: which earlier chapters' ideas it uses or extends, and how.
@@ -137,8 +141,8 @@ hash index", "the formula for write amplification").
 **Overview:** "What this book argues": the thesis as far as the reader has got,
 then how the parts so far build toward it, in a few paragraphs.
 
-Every entry names its section and seq range, so the user can jump in with
-`get_book_chunks`.
+mnemo heads each entry with its label and seq range, so the user can jump in
+with `get_book_chunks`. Don't repeat the chapter title in the content.
 
 ## Books without usable chapters
 

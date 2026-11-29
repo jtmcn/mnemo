@@ -84,8 +84,14 @@ Call `get_summaries(book_id, "fiction", depth, through_sequence=target)`.
   Tell the user and offer to redo them. Don't redo them unless they say yes.
 - `Untitled (seq a–b)` units are text with no heading (front matter, a prologue).
   Summarize them like chapters, with `section_path` `[]` and a label that says
-  what they are (e.g. "Prologue (seq 0–3)"), or skip them if they are only
-  copyright pages or a contents list, and say so.
+  what they are (e.g. "Prologue (seq 0–3)").
+- **Front matter** (title page, copyright, dedication, contents, author bio,
+  publisher's notes) isn't worth a summary. Mark a run of it skipped in one call:
+  `save_section_summary(book_id, "fiction", [], "Front matter", start, end,
+  skipped=True)`, where `start`–`end` spans those units. It then stops showing
+  under Not yet summarized. Say what you skipped. Treat an introduction or
+  foreword by someone other than the author the same way only if the user agrees,
+  or if it's plainly an essay about the book rather than part of it.
 
 For each missing unit, one at a time:
 
@@ -140,8 +146,6 @@ raises. No predictions about what comes next.
 **Chapter summary** (one per unit):
 
 ```markdown
-**Chapter 7 (seq 88–101)**
-
 What happens: 3–6 sentences, in order.
 Who appears: names, with a few words on each one's role here.
 Key moments: 2–4 bullets — reveals, decisions, turns.
@@ -153,8 +157,8 @@ anything past this chapter.
 **Overview:** a cast list (who each person is, how they're connected, as of the
 target), then the story so far in a few paragraphs.
 
-Every entry names its section and seq range, so the user can jump in with
-`get_book_chunks`.
+mnemo heads each entry with its label and seq range, so the user can jump in
+with `get_book_chunks`. Don't repeat the chapter title in the content.
 
 ## Books without usable chapters
 

@@ -38,6 +38,11 @@ class SectionSummary:
     content: str
     created_at: datetime
 
+    @property
+    def skipped(self) -> bool:
+        """Deliberately not summarized (front matter, a contents list): empty content."""
+        return self.content == ""
+
 
 @dataclass(frozen=True)
 class BookOverview:

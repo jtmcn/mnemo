@@ -548,6 +548,23 @@ def test_new_heading_inside_stale_section_reads_uncovered(
     assert [(u.label, u.start, u.end) for u in view.uncovered] == [("Ch 2", 5, 9)]
 
 
+def test_skipped_range_counts_as_covered_and_renders_one_line(
+    book_repo, chunk_repo, summary_repo
+) -> None:
+    _three_chapters(chunk_repo)
+    kw = {"chunk_repo": chunk_repo, "summary_repo": summary_repo}
+    with pytest.raises(ValueError, match="blank"):
+        save_section_summary(BOOK, "fiction", [], "Front", 0, 6, "  ", **kw)
+    s = save_section_summary(BOOK, "fiction", [], "Front", 0, 6, "ignored", skipped=True, **kw)
+    assert s.skipped and s.content == ""
+    _save(chunk_repo, summary_repo, ("Ch 3",), 7, 9, "events 3", kind="fiction")
+    view = build_view(BOOK, "fiction", through=9, **_repos(book_repo, chunk_repo, summary_repo))
+    assert view.uncovered == [] and view.stale == []
+    text = render_recap(view)
+    assert "Skipped: Front (seq 0–6)" in text and "### Front" not in text
+    assert "### Ch 3 (seq 7–9)\n\nevents 3" in text
+
+
 def test_renamed_heading_stays_stale(conn, book_repo, chunk_repo, summary_repo) -> None:
     _three_chapters(chunk_repo)
     _save(chunk_repo, summary_repo, ("Ch 2",), 4, 6)

@@ -397,13 +397,19 @@ def render_recap(view: SummaryView) -> str:
         o = view.overview
         note = " — possibly stale" if view.overview_stale else ""
         parts.append(f"### Overview (through seq {o.through_sequence}){note}\n\n{o.content}")
+    skipped: list[str] = []
     for e in view.entries:
         s = e.summary
         a, b = s.start_sequence, s.end_sequence
         heading = s.label if s.label.endswith(f"(seq {a}–{b})") else _span(s.label, a, b)
         if e.stale:
             heading += " — possibly stale"
-        parts.append(f"### {heading}\n\n{s.content}")
+        if s.skipped:
+            skipped.append(heading)
+        else:
+            parts.append(f"### {heading}\n\n{s.content}")
+    if skipped:
+        parts.append("Skipped: " + "; ".join(skipped))
     if view.uncovered:
         parts.append("### Not yet summarized\n\n" + "\n".join(map(_unit_line, view.uncovered)))
     if view.stale:
@@ -428,12 +434,16 @@ def save_section_summary(
     end: int,
     content: str,
     *,
+    skipped: bool = False,
     chunk_repo: ChunkRepository,
     summary_repo: SummaryRepository,
 ) -> SectionSummary:
+    """Save a section summary; `skipped` marks the range covered with no summary."""
     _check_kind(kind)
-    if not content.strip():
-        raise ValueError("Summary content is blank")
+    if skipped:
+        content = ""
+    elif not content.strip():
+        raise ValueError("Summary content is blank (pass skipped to mark it skipped)")
     if end < start:
         raise ValueError(f"end_sequence {end} is before start_sequence {start}")
     fingerprint = chunk_repo.fingerprint_range(book_id, start, end)

@@ -46,8 +46,14 @@ Call `get_summaries(book_id, "reference", 1)`.
   the user and offer to redo them. Don't redo them unless they say yes.
 - `Untitled (seq a–b)` units are text with no heading (front matter, a
   preamble). Map them with `section_path` `[]` and a label that says what they
-  are, or skip them if they are only copyright pages or a contents list, and say
-  so.
+  are.
+- **Front matter** (title page, copyright, dedication, contents, author bio,
+  publisher's notes) isn't worth a summary. Mark a run of it skipped in one call:
+  `save_section_summary(book_id, "reference", [], "Front matter", start, end,
+  skipped=True)`, where `start`–`end` spans those units. It then stops showing
+  under Not yet summarized. Say what you skipped. Treat an introduction or
+  foreword by someone other than the author the same way only if the user agrees,
+  or if it's plainly an essay about the book rather than part of it.
 
 Decide what to map this run: the sections the user is asking about, or, for a
 first run or "map the rest", the unmapped sections in order. If there are more
@@ -90,8 +96,7 @@ how many sections remain unmapped.
 **Section entry** (one per section):
 
 ```markdown
-**9.4 Settlement Calculations (seq 412–498)** — skimmed (first 3 of 87 chunks)
-
+Skimmed: first 3 of 87 chunks.
 Scope: one line on what this section governs or covers.
 Topics: bullets of specific topics found in the text.
 Tables: names or captions of tables seen.
@@ -104,8 +109,9 @@ unread chunks contain.
 **Overview (front page):** the major areas of the book in a few lines each,
 pointing to the sections that cover them.
 
-Every entry names its section and seq range, so the user can jump in with
-`get_book_chunks` or `search_books`.
+mnemo heads each entry with its label and seq range, so the user can jump in
+with `get_book_chunks` or `search_books`. Don't repeat the section title in the
+content.
 
 ## Books without usable sections
 

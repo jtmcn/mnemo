@@ -28,6 +28,7 @@ def _save_section_summary_impl(
     end_sequence: int,
     content: str,
     *,
+    skipped: bool = False,
     book_repo: BookRepository | None = None,
     chunk_repo: ChunkRepository | None = None,
     summary_repo: SummaryRepository | None = None,
@@ -47,14 +48,14 @@ def _save_section_summary_impl(
             start_sequence,
             end_sequence,
             content,
+            skipped=skipped,
             chunk_repo=chunk_repo,
             summary_repo=summary_repo,
         )
     except (ValueError, LookupError) as e:
         return f"Error: {e}"
-    return (
-        f"Saved {kind} summary for {label} (seq {s.start_sequence}–{s.end_sequence}) in {book_id}"
-    )
+    what = "Marked skipped" if s.skipped else f"Saved {kind} summary for"
+    return f"{what} {label} (seq {s.start_sequence}–{s.end_sequence}) in {book_id}"
 
 
 def _save_book_overview_impl(
@@ -227,7 +228,8 @@ def save_section_summary(
     label: str,
     start_sequence: int,
     end_sequence: int,
-    content: str,
+    content: str = "",
+    skipped: bool = False,
 ) -> str:
     """Store your summary of one section of a book.
 
@@ -236,6 +238,8 @@ def save_section_summary(
     Call get_summaries first to see which sections are not yet summarized.
     Saving the same section again adds a newer version; the latest wins.
     Write only from the book's text, never from outside knowledge of the book.
+    For a range not worth summarizing (copyright page, contents list), pass
+    skipped=True and no content: it stops being listed as not yet summarized.
 
     Returns one confirmation line, or an error message starting with "Error:".
 
@@ -247,7 +251,8 @@ def save_section_summary(
         label: Short display name for the section, e.g. "Ch 3"
         start_sequence: First chunk sequence the summary covers (from get_book_structure)
         end_sequence: Last chunk sequence the summary covers (inclusive)
-        content: The summary text (markdown)
+        content: The summary text (markdown); empty when skipped
+        skipped: Mark the range covered without a summary
     """
     return _save_section_summary_impl(
         book_id,
@@ -257,6 +262,7 @@ def save_section_summary(
         start_sequence,
         end_sequence,
         content,
+        skipped=skipped,
         chunk_repo=make_chunk_repo(),
         summary_repo=make_summary_repo(),
     )

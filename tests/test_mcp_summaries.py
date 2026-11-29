@@ -94,6 +94,25 @@ def test_save_then_get_round_trip(repos) -> None:
     assert "### Ch 1" in recap and "Atreides arrive." in recap
 
 
+def test_skip_front_matter_hides_it_from_not_yet_summarized(repos) -> None:
+    out = _save_section_summary_impl(
+        BOOK,
+        "nonfiction",
+        [],
+        "Front matter",
+        0,
+        3,
+        "",
+        skipped=True,
+        chunk_repo=repos["chunk_repo"],
+        summary_repo=repos["summary_repo"],
+    )
+    assert out == "Marked skipped Front matter (seq 0–3) in abc123"
+    recap = _get_summaries_impl(BOOK, "nonfiction", **repos)
+    assert "Skipped: Front matter (seq 0–3)" in recap
+    assert "### Front matter" not in recap and "- Ch 1 (seq 0–3)" not in recap
+
+
 def test_save_overview_then_get(repos) -> None:
     out = _save_book_overview_impl(
         BOOK,
