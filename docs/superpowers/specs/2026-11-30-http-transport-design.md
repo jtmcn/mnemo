@@ -1,6 +1,6 @@
 # MCP over HTTP — Design
 
-**Status:** Draft 2026-11-30
+**Status:** Approved 2026-11-30
 
 ## Intent
 
