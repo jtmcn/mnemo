@@ -548,6 +548,27 @@ def test_worker_sees_vectors_added_by_another_process(
     assert store.query(_unit(5), n_results=1)[0]["id"] == "foreign"
 
 
+def test_worker_sees_foreign_write_that_lands_during_its_own_read(
+    cfg: VectorConfig,
+    make_worker: Callable[[float], VectorWorker],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MNEMO_VECTOR_WORKER_TEST_DELAY", "3")
+    store = RemoteVectorStore(make_worker(300.0), cfg)
+    _add_three(store)
+
+    reader = threading.Thread(target=store.count)
+    reader.start()
+    subprocess.run(
+        [sys.executable, "-c", _FOREIGN_ADD, str(cfg.get_persist_path())],
+        check=True,
+        timeout=60,
+    )
+    reader.join(30)
+
+    assert store.query(_unit(5), n_results=1)[0]["id"] == "foreign"
+
+
 def test_worker_does_not_restart_after_its_own_writes(
     cfg: VectorConfig, make_worker: Callable[[float], VectorWorker]
 ) -> None:

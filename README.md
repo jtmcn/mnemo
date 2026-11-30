@@ -304,7 +304,9 @@ Books are still added on the host, with `mnemo add` or the `add_book` tool,
 whose paths are on the host's disk. A running server picks up books added
 from the host CLI without a restart, unless `MNEMO_VECTOR_IDLE_SECONDS=0`,
 which keeps the vector index in the server and needs a restart to see them.
-Restart after `mnemo restore` either way.
+Restart after `mnemo restore` either way. Don't run a host `mnemo add` while a client's
+`add_book` or `reindex_all_books` is running: the vector store takes one
+writer at a time, and a book can drop out of semantic search.
 
 ## Book summaries
 

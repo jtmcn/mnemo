@@ -96,14 +96,21 @@ class VectorWorker:
             if self._closed:
                 raise VectorWorkerError("vector worker is shut down")
             path = config.get_persist_path()
+            before = _db_signature(path)
             seen = self._seen.get(path)
-            if self._proc is not None and seen is not None and seen != _db_signature(path):
+            if self._proc is not None and seen is not None and seen != before:
                 # Another process wrote; Chroma's in-memory index won't see it until reloaded.
                 self._stop_locked()
+            first_open = path not in self._seen
             try:
                 stdout = self._send_locked(request, method)
                 reply = read_frame(stdout)
-                self._seen[path] = _db_signature(path)
+                # A read of an already-open store leaves the files alone, so a change during it
+                # is foreign; writes and first opens (which create files) record the result.
+                if method in ("add", "delete_by_book") or first_open:
+                    self._seen[path] = _db_signature(path)
+                else:
+                    self._seen[path] = before
             except (EOFError, OSError, pickle.UnpicklingError) as exc:
                 # No retry: the child may have committed an add before dying.
                 self._stop_locked()
