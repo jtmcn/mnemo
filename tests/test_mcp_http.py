@@ -1,6 +1,7 @@
 """Tests for serving the MCP server over HTTP: settings, auth, host checks."""
 
 import logging
+from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -123,3 +124,37 @@ class TestHttpAuth:
         _initialize(settings, {"Authorization": "Bearer wrong"})
         _initialize(settings, {"Authorization": f"Bearer {secret}"})
         assert secret not in caplog.text
+
+
+class TestRun:
+    def test_run_http_configures_auth_and_transport(self):
+        from mnemo.mcp import server
+        from mnemo.mcp.http import BearerTokenVerifier
+
+        with (
+            patch.object(server.mcp, "run") as mcp_run,
+            patch("mnemo.vectors.backend.configure"),
+            patch("atexit.register"),
+        ):
+            server.run(HttpSettings("0.0.0.0", 9000, TOKEN))
+        mcp_run.assert_called_once_with(
+            transport="http",
+            host="0.0.0.0",
+            port=9000,
+            show_banner=False,
+            path="/mcp",
+            host_origin_protection=False,
+        )
+        assert isinstance(server.mcp.auth, BearerTokenVerifier)
+
+    def test_run_without_settings_stays_stdio(self):
+        from mnemo.mcp import server
+
+        with (
+            patch.object(server.mcp, "run") as mcp_run,
+            patch("mnemo.vectors.backend.configure"),
+            patch("atexit.register"),
+        ):
+            server.run()
+        mcp_run.assert_called_once_with()
+        assert server.mcp.auth is None

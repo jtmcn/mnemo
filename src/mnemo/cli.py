@@ -886,14 +886,40 @@ def reading(
 
 
 @app.command()
-def serve() -> None:
+def serve(
+    http: Annotated[
+        bool,
+        typer.Option("--http", help="Serve over HTTP instead of STDIO (needs MNEMO_AUTH_TOKEN)"),
+    ] = False,
+    host: Annotated[
+        str | None, typer.Option(help="HTTP bind address [env MNEMO_HTTP_HOST; default 127.0.0.1]")
+    ] = None,
+    port: Annotated[
+        int | None, typer.Option(help="HTTP port [env MNEMO_HTTP_PORT; default 8765]")
+    ] = None,
+) -> None:
     """Start the MCP server for Claude.
 
-    Runs the MCP server over STDIO. This command blocks until interrupted.
+    Runs over STDIO by default, or over HTTP with --http for clients on other
+    machines. Blocks until interrupted.
     """
-    from mnemo.mcp.server import run  # importing server registers the tool modules
+    from mnemo.mcp import server  # importing server registers the tool modules
 
-    run()
+    if not http:
+        if host is not None or port is not None:
+            console.print("[red]--host and --port need --http.[/red]")
+            raise typer.Exit(2)
+        server.run(None)
+        return
+
+    from mnemo.mcp.http import HttpConfigError, load_http_settings
+
+    try:
+        settings = load_http_settings(host=host, port=port)
+    except HttpConfigError as e:
+        console.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(2) from e
+    server.run(settings)
 
 
 @app.callback()

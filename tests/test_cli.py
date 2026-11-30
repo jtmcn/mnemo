@@ -1174,3 +1174,53 @@ class TestSummaryCli:
         result = runner.invoke(app, ["reading"])
         assert result.exit_code == 0
         assert "Dune" in result.stdout
+
+
+class TestServe:
+    @pytest.fixture(autouse=True)
+    def _isolate_http_env(self, monkeypatch):
+        for name in ("MNEMO_AUTH_TOKEN", "MNEMO_HTTP_HOST", "MNEMO_HTTP_PORT"):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_serve_defaults_to_stdio(self) -> None:
+        with patch("mnemo.mcp.server.run") as run:
+            result = runner.invoke(app, ["serve"])
+        assert result.exit_code == 0
+        run.assert_called_once_with(None)
+
+    def test_serve_http_passes_settings(self, monkeypatch) -> None:
+        from mnemo.mcp.http import HttpSettings
+
+        monkeypatch.setenv("MNEMO_AUTH_TOKEN", "abc")
+        with patch("mnemo.mcp.server.run") as run:
+            result = runner.invoke(app, ["serve", "--http", "--port", "9000"])
+        assert result.exit_code == 0, result.output
+        run.assert_called_once_with(HttpSettings("127.0.0.1", 9000, "abc"))
+
+    def test_serve_http_without_token_exits_2(self) -> None:
+        with patch("mnemo.mcp.server.run") as run:
+            result = runner.invoke(app, ["serve", "--http"])
+        assert result.exit_code == 2
+        assert "MNEMO_AUTH_TOKEN" in _plain(result.output)
+        run.assert_not_called()
+
+    def test_serve_http_bad_port_env_exits_2(self, monkeypatch) -> None:
+        monkeypatch.setenv("MNEMO_AUTH_TOKEN", "abc")
+        monkeypatch.setenv("MNEMO_HTTP_PORT", "abc")
+        with patch("mnemo.mcp.server.run") as run:
+            result = runner.invoke(app, ["serve", "--http"])
+        assert result.exit_code == 2
+        assert "MNEMO_HTTP_PORT" in _plain(result.output)
+        run.assert_not_called()
+
+    @pytest.mark.parametrize("args", [["--port", "9000"], ["--host", "0.0.0.0"]])
+    def test_http_flags_without_http_exit_2(self, args) -> None:
+        with patch("mnemo.mcp.server.run") as run:
+            result = runner.invoke(app, ["serve", *args])
+        assert result.exit_code == 2
+        assert "--http" in _plain(result.output)
+        run.assert_not_called()
+
+    def test_serve_help_lists_http(self) -> None:
+        result = runner.invoke(app, ["serve", "--help"])
+        assert "--http" in _plain(result.stdout)
