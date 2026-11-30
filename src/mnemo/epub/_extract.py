@@ -172,6 +172,9 @@ class _SectionCursor:
     # Shared across copies and files: original TOC path -> corrected path.
     retitled: dict[tuple[str, ...], list[str]] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        self.toc_path = self._corrected(self.toc_path)
+
     @property
     def path(self) -> list[str]:
         return self.toc_path + [title for _, title in self.sub]
@@ -249,6 +252,9 @@ class _SectionCursor:
             self.guessed_title = title
         # A fuller heading ("Chapter 3: Best Practices" for "Best Practices") names the entry.
         if self.toc_path[-1].lower() in title.lower():
+            self.toc_path[-1] = title
+        elif _fixed_title(self.toc_path[-1], title):
+            self.retitled[tuple(self.toc_path)] = [*self.toc_path[:-1], title]
             self.toc_path[-1] = title
 
 
