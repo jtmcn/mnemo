@@ -97,6 +97,8 @@ def extract_content(
     import ebooklib
 
     blocks: list[ContentBlock] = []
+    # TOC paths corrected from their headings, shared so later entries see the fix.
+    retitled: dict[tuple[str, ...], list[str]] = {}
 
     # Get items in spine order
     spine_items = []
@@ -119,6 +121,10 @@ def extract_content(
             if inferred:
                 section_path = inferred
 
+        # A headingless file outside the TOC continues the one before (index1.html).
+        if not section_path and blocks:
+            section_path = list(blocks[-1].section_path)
+
         # Last-resort fallback: use filename stem as section label
         if not section_path:
             stem = Path(href).stem
@@ -139,7 +145,7 @@ def extract_content(
             continue
 
         # Extract blocks from body
-        cursor = _SectionCursor(section_path, anchors)
+        cursor = _SectionCursor(section_path, anchors, retitled=retitled)
         item_blocks = _extract_blocks_from_element(body, cursor, href, default_language)
         blocks.extend(item_blocks)
 
@@ -163,6 +169,11 @@ class _SectionCursor:
     guessed_paths: list[list[str]] = field(default_factory=list)
     # toc_path came from an anchor, so the next heading is that entry's title.
     anchored: bool = False
+    # Shared across copies and files: original TOC path -> corrected path.
+    retitled: dict[tuple[str, ...], list[str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.toc_path = self._corrected(self.toc_path)
 
     @property
     def path(self) -> list[str]:
@@ -181,8 +192,25 @@ class _SectionCursor:
     def adopt(self, other: _SectionCursor) -> None:
         vars(self).update(vars(other))
 
+    def retitle(self, toc_path: list[str], heading: str) -> list[str]:
+        """toc_path, with its last title replaced by the heading if that fixes it."""
+        path = self._corrected(toc_path)
+        fixed = _fixed_title(toc_path[-1], heading) if toc_path else None
+        if fixed is None:
+            return path
+        path = [*path[:-1], fixed]
+        self.retitled[tuple(toc_path)] = path
+        return path
+
+    def _corrected(self, toc_path: list[str]) -> list[str]:
+        for n in range(len(toc_path), 0, -1):
+            fixed = self.retitled.get(tuple(toc_path[:n]))
+            if fixed is not None:
+                return [*fixed, *toc_path[n:]]
+        return list(toc_path)
+
     def enter(self, toc_path: list[str], level: int | None = None) -> None:
-        self.toc_path, self.toc_level, self.sub = list(toc_path), level, []
+        self.toc_path, self.toc_level, self.sub = self._corrected(toc_path), level, []
         self.has_content = self.guessed = False
         self.guessed_paths, self.anchored = [], level is None
 
@@ -225,11 +253,24 @@ class _SectionCursor:
         # A fuller heading ("Chapter 3: Best Practices" for "Best Practices") names the entry.
         if self.toc_path[-1].lower() in title.lower():
             self.toc_path[-1] = title
+        elif _fixed_title(self.toc_path[-1], title):
+            self.retitled[tuple(self.toc_path)] = [*self.toc_path[:-1], title]
+            self.toc_path[-1] = title
 
 
 def _name_key(name: str) -> str:
     """A heading or TOC title without case, punctuation or spacing ("8.4 Two-Step")."""
     return re.sub(r"\W+", "", name).lower()
+
+
+def _fixed_title(toc_title: str, heading: str) -> str | None:
+    """The heading, when the TOC title is it cut short or with a page number glued on."""
+    entry, key = _name_key(toc_title), _name_key(heading)
+    if not entry or not key or entry == key:
+        return None
+    if key.startswith(entry) or (entry.startswith(key) and entry[len(key) :].isdigit()):
+        return heading
+    return None
 
 
 def _anchored_path(tag: Tag, anchors: dict[str, list[str]], deep: bool) -> list[str] | None:
@@ -306,6 +347,8 @@ def _extract_blocks_from_element(
         anchored = _anchored_path(child, cursor.anchors, deep=not is_container)
         if anchored is not None and not is_container:
             flush_text()
+            if is_heading:
+                anchored = cursor.retitle(anchored, " ".join(child.get_text(" ").split()))
             cursor.enter(anchored, int(tag_name[1]) if is_heading else None)
             if is_heading:
                 continue

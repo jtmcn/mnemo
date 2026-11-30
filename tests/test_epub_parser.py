@@ -593,6 +593,68 @@ class TestTocParsing:
         assert paths["Opening text."] == ["Chapter 1"]
         assert paths["Second text."] == ["Chapter 2"]
 
+    def test_truncated_toc_label_takes_its_heading(self, tmp_path: Path) -> None:
+        files = {
+            "ch1.xhtml": "<h1>Ch 1</h1><p>Intro.</p>"
+            '<h2><a id="p1"/>Optical Sonics, Part 1</h2><p>One body.</p>'
+            '<h2><a id="p2"/>Optical Sonics, Part 2</h2><p>Two body.</p>'
+        }
+        toc = [
+            (
+                "Ch 1",
+                "ch1.xhtml",
+                [
+                    ("Optical Sonics, Part", "ch1.xhtml#p1", []),
+                    ("Optical Sonics, Part", "ch1.xhtml#p2", []),
+                ],
+            )
+        ]
+
+        paths = self._paths(tmp_path, files, toc)
+
+        assert paths["One body."] == ["Ch 1", "Optical Sonics, Part 1"]
+        assert paths["Two body."] == ["Ch 1", "Optical Sonics, Part 2"]
+
+    def test_page_number_glued_to_toc_label_is_dropped(self, tmp_path: Path) -> None:
+        files = {
+            "ch2.xhtml": '<h2 id="ch2">2<br/>Acoustics Basics</h2><p>Ch body.</p>'
+            '<h3><a id="s1"/>Filters</h3><p>Filter body.</p>'
+        }
+        toc = [("2 Acoustics Basics130", "ch2.xhtml#ch2", [("Filters", "ch2.xhtml#s1", [])])]
+
+        paths = self._paths(tmp_path, files, toc)
+
+        assert paths["Ch body."] == ["2 Acoustics Basics"]
+        assert paths["Filter body."] == ["2 Acoustics Basics", "Filters"]
+
+    def test_corrected_toc_label_reaches_children_in_a_later_file(self, tmp_path: Path) -> None:
+        files = {
+            "ch2.xhtml": '<h2 id="ch2">2 Acoustics Basics</h2><p>Ch body.</p>',
+            "ch2b.xhtml": "<h3>Filters</h3><p>Filter body.</p>",
+        }
+        toc = [("2 Acoustics Basics130", "ch2.xhtml#ch2", [("Filters", "ch2b.xhtml", [])])]
+
+        paths = self._paths(tmp_path, files, toc)
+
+        assert paths["Filter body."] == ["2 Acoustics Basics", "Filters"]
+
+    def test_page_number_glued_to_unanchored_toc_label_is_dropped(self, tmp_path: Path) -> None:
+        files = {"ch2.xhtml": "<h2>2 Acoustics Basics</h2><p>Ch body.</p>"}
+        toc = [("2 Acoustics Basics130", "ch2.xhtml", [])]
+
+        assert self._paths(tmp_path, files, toc)["Ch body."] == ["2 Acoustics Basics"]
+
+    def test_untocd_file_without_heading_continues_previous_section(self, tmp_path: Path) -> None:
+        files = {
+            "index.xhtml": '<h2 id="index">Index</h2><p>Aardvark, 1</p>',
+            "index1.xhtml": "<p>Zebra, 9</p>",
+        }
+        toc = [("Index", "index.xhtml#index", [])]
+
+        paths = self._paths(tmp_path, files, toc)
+
+        assert paths["Zebra, 9"] == ["Index"]
+
 
 class TestEPUBParser:
     """Tests for main EPUBParser class."""
