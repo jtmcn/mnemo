@@ -54,7 +54,7 @@ def seeded_home(tmp_path, monkeypatch):
     # The connection belongs to the server thread; reset() clears it before close() raises.
     with contextlib.suppress(sqlite3.ProgrammingError):
         _deps.reset()
-    backend.shutdown()
+    backend.configure("per_call")
     mcp.auth = None
 
 
