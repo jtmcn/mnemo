@@ -514,3 +514,49 @@ def test_worker_ignores_host_cwd_modules(
     assert store.count() == 3
     assert store.query(_unit(1), n_results=1)[0]["id"] == "c1"
     store.close()
+
+
+_FOREIGN_ADD = """
+import sys
+from pathlib import Path
+from mnemo.vectors import VectorConfig
+from mnemo.vectors.store import VectorStore
+vec = [0.0] * 8
+vec[5] = 1.0
+store = VectorStore(VectorConfig(persist_path=Path(sys.argv[1])))
+store.add(["foreign"], [vec], [{"book_id": "b2"}], ["five"])
+store.close()
+"""
+
+
+def test_worker_sees_vectors_added_by_another_process(
+    cfg: VectorConfig, make_worker: Callable[[float], VectorWorker]
+) -> None:
+    """A host-side `mnemo add` must show up in a running server without a restart."""
+    store = RemoteVectorStore(make_worker(300.0), cfg)
+    _add_three(store)
+    assert store.count() == 3
+
+    subprocess.run(
+        [sys.executable, "-c", _FOREIGN_ADD, str(cfg.get_persist_path())],
+        check=True,
+        timeout=60,
+    )
+
+    assert store.count() == 4
+    assert store.count(book_id="b2") == 1
+    assert store.query(_unit(5), n_results=1)[0]["id"] == "foreign"
+
+
+def test_worker_does_not_restart_after_its_own_writes(
+    cfg: VectorConfig, make_worker: Callable[[float], VectorWorker]
+) -> None:
+    worker = make_worker(300.0)
+    store = RemoteVectorStore(worker, cfg)
+    _add_three(store)
+    pid = worker.pid
+    store.add(["c3"], [_unit(3)], [{"book_id": "b1"}], ["three"])
+    store.query(_unit(3), n_results=1)
+    store.delete_by_book("b1")
+    store.count()
+    assert worker.pid == pid

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast, get_args
 
 from mnemo.vectors.config import VectorConfig
@@ -26,6 +27,20 @@ VectorMethod = Literal["add", "query", "delete_by_book", "count"]
 _METHODS: frozenset[str] = frozenset(get_args(VectorMethod))
 _HEADER = struct.Struct("!I")
 _STOP_TIMEOUT = 10.0
+_DB_FILES = ("chroma.sqlite3", "chroma.sqlite3-wal")
+
+
+def _db_signature(persist_path: Path) -> tuple[tuple[int, int] | None, ...]:
+    """mtime and size of Chroma's SQLite files, to spot writes from other processes."""
+    sig: list[tuple[int, int] | None] = []
+    for name in _DB_FILES:
+        try:
+            st = (persist_path / name).stat()
+        except FileNotFoundError:
+            sig.append(None)
+        else:
+            sig.append((st.st_mtime_ns, st.st_size))
+    return tuple(sig)
 
 
 def write_frame(stream: BinaryIO, obj: object) -> None:
@@ -65,6 +80,8 @@ class VectorWorker:
         self._timer: threading.Timer | None = None
         self._last_used = 0.0
         self._closed = False
+        # Per persist path: the DB files as this child last left them.
+        self._seen: dict[Path, tuple[tuple[int, int] | None, ...]] = {}
 
     @property
     def pid(self) -> int | None:
@@ -78,9 +95,15 @@ class VectorWorker:
         with self._lock:
             if self._closed:
                 raise VectorWorkerError("vector worker is shut down")
+            path = config.get_persist_path()
+            seen = self._seen.get(path)
+            if self._proc is not None and seen is not None and seen != _db_signature(path):
+                # Another process wrote; Chroma's in-memory index won't see it until reloaded.
+                self._stop_locked()
             try:
                 stdout = self._send_locked(request, method)
                 reply = read_frame(stdout)
+                self._seen[path] = _db_signature(path)
             except (EOFError, OSError, pickle.UnpicklingError) as exc:
                 # No retry: the child may have committed an add before dying.
                 self._stop_locked()
@@ -154,6 +177,7 @@ class VectorWorker:
         finally:
             # Cleared only once reaped, so pid stays set until the process is gone.
             self._proc = self._stdin = self._stdout = None
+            self._seen.clear()
 
     def _arm_timer_locked(self, delay: float) -> None:
         if self._timer is not None:
