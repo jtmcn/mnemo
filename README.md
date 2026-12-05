@@ -214,6 +214,101 @@ The server exposes sixteen tools: `search_books`, `get_book_structure`,
 the summary tools `save_section_summary`, `save_book_overview`, `get_summaries`,
 `set_reading_position`, `list_reading`, `delete_summaries`.
 
+### One host for every device
+
+Run mnemo on one always-on machine and reach it from your others over HTTP,
+so the library, summaries and reading positions live in one copy. The
+endpoint has no public address: put it on a private network such as
+[Tailscale](https://tailscale.com).
+
+On the host, make a token and start the server:
+
+```sh
+export MNEMO_AUTH_TOKEN=$(openssl rand -hex 32)   # keep it; clients need it
+mnemo serve --http                  # http://127.0.0.1:8765/mcp
+tailscale serve --bg 8765           # https://<host>.<tailnet>.ts.net/mcp
+```
+
+`--http` refuses to start without `MNEMO_AUTH_TOKEN`, even on localhost, since
+`tailscale serve` hands every device on the tailnet to that port. `--host` and
+`--port` (or `MNEMO_HTTP_HOST`, `MNEMO_HTTP_PORT`) change the bind address.
+
+To keep it running across reboots on macOS, save this as
+`~/Library/LaunchAgents/com.mnemo.serve.plist` and run
+`launchctl load ~/Library/LaunchAgents/com.mnemo.serve.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.mnemo.serve</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/you/.local/bin/mnemo</string><string>serve</string><string>--http</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MNEMO_AUTH_TOKEN</key><string>your-token</string>
+    <key>MNEMO_EMBED_BASE_URL</key><string>https://api.openai.com/v1</string>
+    <key>MNEMO_EMBED_API_KEY</key><string>sk-...</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/Users/you/.mnemo/serve.log</string>
+</dict>
+</plist>
+```
+
+On Linux, a systemd user unit at `~/.config/systemd/user/mnemo.service`,
+enabled with `systemctl --user enable --now mnemo` (and
+`loginctl enable-linger $USER` so it runs while logged out):
+
+```ini
+[Unit]
+Description=mnemo MCP server
+
+[Service]
+ExecStart=%h/.local/bin/mnemo serve --http
+EnvironmentFile=%h/.config/mnemo.env
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+On each client, register the remote server under the name `mnemo`, which the
+book-summary skills expect:
+
+```sh
+claude mcp add --transport http mnemo https://<host>.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer $MNEMO_AUTH_TOKEN"
+```
+
+Claude Desktop only launches local STDIO servers, so it reaches the host
+through the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge
+(needs Node; not yet verified end to end, so check it on your machine):
+
+```json
+{
+  "mcpServers": {
+    "mnemo": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://<host>.<tailnet>.ts.net/mcp",
+               "--header", "Authorization: Bearer ${MNEMO_AUTH_TOKEN}"],
+      "env": { "MNEMO_AUTH_TOKEN": "your-token" }
+    }
+  }
+}
+```
+
+Books are still added on the host, with `mnemo add` or the `add_book` tool,
+whose paths are on the host's disk. The vector store takes one writer at a
+time, so don't run a host `mnemo add` while a client's `add_book` or
+`reindex_all_books` is running: a book can drop out of semantic search. Kept
+apart like that, a running server picks up books added from the host CLI
+without a restart, unless `MNEMO_VECTOR_IDLE_SECONDS=0`, which keeps the
+vector index in the server and needs a restart to see them. Restart after
+`mnemo restore` either way.
+
 ## Book summaries
 
 This repo is also a Claude Code plugin marketplace. With the mnemo MCP server

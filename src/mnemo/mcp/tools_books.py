@@ -260,7 +260,8 @@ async def add_book(
     message starting with "Error:".
 
     Args:
-        file_path: Absolute path to the book file (.epub, .docx, .pdf)
+        file_path: Absolute path to the book file (.epub, .docx, .pdf) on the
+            machine running the mnemo server, not the client's machine
         force: If true, re-indexes even if the book already exists
         chunk_min_tokens: Minimum tokens per chunk (default 400, min 100)
         chunk_max_tokens: Maximum tokens per chunk (default 800, max 2000);
@@ -362,7 +363,8 @@ async def reindex_all_books(
 
     Re-parses every book, re-chunks content, and regenerates embeddings.
     Use this after upgrading mnemo to pick up improved chunking or embedding
-    changes. Books whose source files are missing on disk are skipped.
+    changes. Source files are read from the server's disk; books whose
+    files are missing there are skipped.
     This is a long-running operation (may take several minutes).
 
     Returns a summary of results per book (success/skipped/failed counts and details),
