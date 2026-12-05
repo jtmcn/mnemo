@@ -529,6 +529,15 @@ store.close()
 """
 
 
+def _foreign_add(cfg: VectorConfig) -> None:
+    """Add vector "foreign" (book b2) from another process, as a host `mnemo add` would."""
+    subprocess.run(
+        [sys.executable, "-c", _FOREIGN_ADD, str(cfg.get_persist_path())],
+        check=True,
+        timeout=60,
+    )
+
+
 def test_worker_sees_vectors_added_by_another_process(
     cfg: VectorConfig, make_worker: Callable[[float], VectorWorker]
 ) -> None:
@@ -537,11 +546,7 @@ def test_worker_sees_vectors_added_by_another_process(
     _add_three(store)
     assert store.count() == 3
 
-    subprocess.run(
-        [sys.executable, "-c", _FOREIGN_ADD, str(cfg.get_persist_path())],
-        check=True,
-        timeout=60,
-    )
+    _foreign_add(cfg)
 
     assert store.count() == 4
     assert store.count(book_id="b2") == 1
@@ -559,11 +564,7 @@ def test_worker_sees_foreign_write_that_lands_during_its_own_read(
 
     reader = threading.Thread(target=store.count)
     reader.start()
-    subprocess.run(
-        [sys.executable, "-c", _FOREIGN_ADD, str(cfg.get_persist_path())],
-        check=True,
-        timeout=60,
-    )
+    _foreign_add(cfg)
     reader.join(30)
 
     assert store.query(_unit(5), n_results=1)[0]["id"] == "foreign"
