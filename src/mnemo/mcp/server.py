@@ -9,10 +9,14 @@ import logging
 import math
 import os
 import sys
+from typing import TYPE_CHECKING
 
 from fastmcp import FastMCP
 
 from mnemo import __version__
+
+if TYPE_CHECKING:
+    from mnemo.mcp.http import HttpSettings
 
 # Configure logging to stderr (critical for STDIO)
 _level_name = os.environ.get("MNEMO_LOG_LEVEL", "INFO").upper()
@@ -56,8 +60,8 @@ def vector_idle_seconds() -> float:
     return min(value, MAX_VECTOR_IDLE_SECONDS)
 
 
-def run() -> None:
-    """Serve over STDIO, keeping Chroma in a worker process that stops when idle."""
+def run(http_settings: "HttpSettings | None" = None) -> None:
+    """Serve over STDIO, or HTTP when given settings, with Chroma in an idle-stopping worker."""
     from mnemo.vectors import backend
 
     idle = vector_idle_seconds()
@@ -67,7 +71,16 @@ def run() -> None:
         backend.configure("shared")
     # atexit only: cached store handles are dead after shutdown().
     atexit.register(backend.shutdown)
-    mcp.run()  # STDIO transport
+    if http_settings is None:
+        mcp.run()  # STDIO transport
+        return
+
+    from mnemo.mcp.http import MCP_PATH, configure_auth, http_kwargs
+
+    configure_auth(mcp, http_settings)
+    host, port = http_settings.host, http_settings.port
+    logger.info("Serving MCP over HTTP on %s:%s%s", host, port, MCP_PATH)
+    mcp.run(transport="http", host=host, port=port, show_banner=False, **http_kwargs())
 
 
 if __name__ == "__main__":

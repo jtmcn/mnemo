@@ -4,13 +4,17 @@ import pytest
 
 # Every var that steers the embedding client or search scoring. Anything
 # reading real values here would make results depend on the machine running the suite.
-_EMBED_ENV = (
+_ISOLATED_ENV = (
     "MNEMO_EMBED_BASE_URL",
     "MNEMO_EMBED_API_KEY",
     "MNEMO_EMBED_MODEL",
     "MNEMO_EMBED_MAX_TOKENS",
     "MNEMO_EMBED_MAX_REQUEST_TOKENS",
     "MNEMO_SEMANTIC_MIN_SCORE",
+    # A developer's exported server settings must not steer `serve --http` tests.
+    "MNEMO_AUTH_TOKEN",
+    "MNEMO_HTTP_HOST",
+    "MNEMO_HTTP_PORT",
 )
 
 
@@ -24,7 +28,7 @@ def _isolate_embedding_env(monkeypatch):
     differently than in CI. Tests that want these set do so themselves, which
     still wins — monkeypatch.setenv in the test body runs after this fixture.
     """
-    for name in _EMBED_ENV:
+    for name in _ISOLATED_ENV:
         monkeypatch.delenv(name, raising=False)
 
 
