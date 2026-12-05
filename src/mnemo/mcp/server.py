@@ -60,7 +60,7 @@ def vector_idle_seconds() -> float:
     return min(value, MAX_VECTOR_IDLE_SECONDS)
 
 
-def run(http: "HttpSettings | None" = None) -> None:
+def run(http_settings: "HttpSettings | None" = None) -> None:
     """Serve over STDIO, or HTTP when given settings, with Chroma in an idle-stopping worker."""
     from mnemo.vectors import backend
 
@@ -71,15 +71,16 @@ def run(http: "HttpSettings | None" = None) -> None:
         backend.configure("shared")
     # atexit only: cached store handles are dead after shutdown().
     atexit.register(backend.shutdown)
-    if http is None:
+    if http_settings is None:
         mcp.run()  # STDIO transport
         return
 
     from mnemo.mcp.http import MCP_PATH, configure_auth, http_kwargs
 
-    configure_auth(mcp, http)
-    logger.info("Serving MCP over HTTP on %s:%s%s", http.host, http.port, MCP_PATH)
-    mcp.run(transport="http", host=http.host, port=http.port, show_banner=False, **http_kwargs())
+    configure_auth(mcp, http_settings)
+    host, port = http_settings.host, http_settings.port
+    logger.info("Serving MCP over HTTP on %s:%s%s", host, port, MCP_PATH)
+    mcp.run(transport="http", host=host, port=port, show_banner=False, **http_kwargs())
 
 
 if __name__ == "__main__":

@@ -907,9 +907,9 @@ def serve(
 
     if not http:
         if host is not None or port is not None:
-            console.print("[red]--host and --port need --http.[/red]")
+            err_console.print("[red]--host and --port need --http.[/red]")
             raise typer.Exit(2)
-        server.run(None)
+        server.run()
         return
 
     from mnemo.mcp.http import HttpConfigError, load_http_settings
@@ -917,7 +917,7 @@ def serve(
     try:
         settings = load_http_settings(host=host, port=port)
     except HttpConfigError as e:
-        console.print(f"[red]{escape(str(e))}[/red]")
+        err_console.print(f"[red]{escape(str(e))}[/red]")
         raise typer.Exit(2) from e
     server.run(settings)
 

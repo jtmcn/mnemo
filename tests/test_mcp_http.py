@@ -16,7 +16,6 @@ from mnemo.mcp.http import (
 from mnemo.mcp.server import mcp
 
 TOKEN = "abc"
-_HTTP_ENV = ("MNEMO_AUTH_TOKEN", "MNEMO_HTTP_HOST", "MNEMO_HTTP_PORT")
 _INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 1,
@@ -30,9 +29,7 @@ _INITIALIZE = {
 
 
 @pytest.fixture(autouse=True)
-def _isolate_http(monkeypatch):
-    for name in _HTTP_ENV:
-        monkeypatch.delenv(name, raising=False)
+def _reset_auth():
     yield
     mcp.auth = None
 

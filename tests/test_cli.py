@@ -1177,16 +1177,11 @@ class TestSummaryCli:
 
 
 class TestServe:
-    @pytest.fixture(autouse=True)
-    def _isolate_http_env(self, monkeypatch):
-        for name in ("MNEMO_AUTH_TOKEN", "MNEMO_HTTP_HOST", "MNEMO_HTTP_PORT"):
-            monkeypatch.delenv(name, raising=False)
-
     def test_serve_defaults_to_stdio(self) -> None:
         with patch("mnemo.mcp.server.run") as run:
             result = runner.invoke(app, ["serve"])
         assert result.exit_code == 0
-        run.assert_called_once_with(None)
+        run.assert_called_once_with()
 
     def test_serve_http_passes_settings(self, monkeypatch) -> None:
         from mnemo.mcp.http import HttpSettings
@@ -1201,7 +1196,8 @@ class TestServe:
         with patch("mnemo.mcp.server.run") as run:
             result = runner.invoke(app, ["serve", "--http"])
         assert result.exit_code == 2
-        assert "MNEMO_AUTH_TOKEN" in _plain(result.output)
+        assert "MNEMO_AUTH_TOKEN" in _plain(result.stderr)
+        assert result.stdout == ""
         run.assert_not_called()
 
     def test_serve_http_bad_port_env_exits_2(self, monkeypatch) -> None:
@@ -1210,7 +1206,8 @@ class TestServe:
         with patch("mnemo.mcp.server.run") as run:
             result = runner.invoke(app, ["serve", "--http"])
         assert result.exit_code == 2
-        assert "MNEMO_HTTP_PORT" in _plain(result.output)
+        assert "MNEMO_HTTP_PORT" in _plain(result.stderr)
+        assert result.stdout == ""
         run.assert_not_called()
 
     @pytest.mark.parametrize("args", [["--port", "9000"], ["--host", "0.0.0.0"]])
@@ -1218,7 +1215,8 @@ class TestServe:
         with patch("mnemo.mcp.server.run") as run:
             result = runner.invoke(app, ["serve", *args])
         assert result.exit_code == 2
-        assert "--http" in _plain(result.output)
+        assert "--http" in _plain(result.stderr)
+        assert result.stdout == ""
         run.assert_not_called()
 
     def test_serve_help_lists_http(self) -> None:
