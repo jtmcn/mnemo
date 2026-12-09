@@ -392,7 +392,7 @@ def _is_unlisted_heading(box: LTTextBox, size: float, chapter_size: float) -> bo
         chapter_size > 0
         and abs(size - chapter_size) <= 0.5
         and len(lines) == 1
-        and len(box.get_text().split()) <= 8
+        and len(_box_text(box).split()) <= 8
     )
 
 

@@ -584,3 +584,20 @@ class TestLigatures:
         ]
         blocks = self._parse(parser, tmp_path, lines)
         assert _block_containing(blocks, "Glossary body.").section_path == ["Definitions"]
+
+    def test_unlisted_heading_word_cap_counts_words_not_stray_spaces(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # Seven words; each stray space would count as one more, past the eight-word cap.
+        heading = b"(The De\\001 ) 250 (nitions of Some Signi\\001 ) 250 (cant Terms Used)"
+        lines = [
+            LigatureLine(b"(Basics)", heading=True, bookmark="Basics"),
+            LigatureLine(b"(Basics body.)"),
+            LigatureLine(b"(Stores)", heading=True, bookmark="Stores"),
+            LigatureLine(b"(Stores body.)"),
+            LigatureLine(heading, heading=True),
+            LigatureLine(b"(Glossary body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        path = _block_containing(blocks, "Glossary body.").section_path
+        assert path == ["The Definitions of Some Significant Terms Used"]
