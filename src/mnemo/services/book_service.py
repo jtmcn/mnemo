@@ -23,6 +23,8 @@ from mnemo.parsing import SUPPORTED_FORMATS, ContentBlock, hash_file, parse_book
 from mnemo.storage import BookRepository, get_connection, init_db
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from mnemo.chunking import ChunkerConfig
     from mnemo.models import Book
 
@@ -347,12 +349,13 @@ class ReindexReport:
 
 def reindex(
     *,
+    book_ids: Collection[str] | None = None,
     chunker_config: ChunkerConfig | None = None,
     embed: bool = True,
     db_path: Path | None = None,
     chroma_path: Path | None = None,
 ) -> ReindexReport:
-    """Re-read every Book from its source file and store it again in place.
+    """Re-read every Book (or the given ids) from its source file and store it again in place.
 
     Each Book keeps its id and edited metadata. Entries whose files are now
     byte-identical fold into one (`merged`); entries that only share content
@@ -360,19 +363,25 @@ def reindex(
     deletes a Book's old vectors first; the rest are reported `skipped`.
 
     Raises:
-        ValueError: embed=True with no embedding endpoint configured.
+        ValueError: an id in book_ids is not in the library, or embed=True with
+            no embedding endpoint configured.
         httpx.HTTPError: embed=True with an endpoint that rejects a probe.
             Both are raised before any Book is touched.
     """
+    init_db(db_path)
+    with closing(get_connection(db_path)) as conn:
+        books = BookRepository(conn).list_all()
+    if book_ids is not None:
+        missing = set(book_ids) - {b.id for b in books}
+        if missing:
+            raise ValueError(f"Unknown book id(s): {', '.join(sorted(missing))}")
+        books = [b for b in books if b.id in book_ids]
+
     # A real round-trip is the only check that catches a bad key or model.
     if embed:
         from mnemo.embeddings import Embedder
 
         Embedder().embed_one("preflight")
-
-    init_db(db_path)
-    with closing(get_connection(db_path)) as conn:
-        books = BookRepository(conn).list_all()
 
     rows: list[ReindexRow] = []
     file_hashes: dict[str, str] = {}

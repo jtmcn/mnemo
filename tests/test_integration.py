@@ -236,6 +236,24 @@ class TestReindex:
         assert results[0].chunks == original_count
         assert results[0].message == ""
 
+    def test_reindex_selected_books_only(self, tmp_path: Path, temp_db: Path):
+        """Only the named Books are re-read."""
+        add(self._epub(tmp_path, "a", "Alpha", "Alpha body text. " * 6), temp_db)
+        b, _ = add(self._epub(tmp_path, "b", "Beta", "Beta body text. " * 6), temp_db)
+        rows = reindex(db_path=temp_db, embed=False, book_ids=[b.id]).rows
+        assert [(r.book_id, r.status) for r in rows] == [(b.id, "success")]
+
+    def test_reindex_unknown_id_touches_nothing(
+        self, sample_epub: Path, temp_db: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A typo'd id stops the run before the embedding preflight."""
+        book, _ = add(sample_epub, temp_db)
+        monkeypatch.setattr(
+            "mnemo.embeddings.Embedder.embed_one", lambda *_: pytest.fail("preflight ran")
+        )
+        with pytest.raises(ValueError, match=r"Unknown book id\(s\): zzz999"):
+            reindex(db_path=temp_db, embed=True, book_ids=[book.id, "zzz999"])
+
     @staticmethod
     def _epub(tmp_path: Path, name: str, title: str, body: str) -> Path:
         return create_test_epub(
