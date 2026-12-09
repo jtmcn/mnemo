@@ -40,6 +40,7 @@ def script_classes(css_texts: Iterable[str]) -> dict[str, str]:
 def inline_scripts(body: Tag, classes: dict[str, str]) -> None:
     """Rewrite super/subscripts in body as "^x"/"_x" text glued to their neighbours."""
     targets = [el for el in body.find_all(True) if _mark(el, classes)]
+    scripts = {id(el) for el in targets}
     # Innermost first, so an outer script reads its inner ones already rewritten.
     for el in reversed(targets):
         mark = _mark(el, classes)
@@ -52,7 +53,7 @@ def inline_scripts(body: Tag, classes: dict[str, str]) -> None:
         marker = f"{mark}{text}" if text.isalnum() else f"{mark}({text})"
         block = _block(el)
 
-        prev = _neighbour(el, block, forward=False)
+        prev = _neighbour(el, block, scripts, forward=False)
         if prev is not None and not prev[-1].isspace():
             anchor = NavigableString(str(prev) + marker)
             el.decompose()
@@ -61,7 +62,7 @@ def inline_scripts(body: Tag, classes: dict[str, str]) -> None:
             anchor = NavigableString(marker)
             el.replace_with(anchor)
 
-        nxt = _neighbour(anchor, block, forward=True)
+        nxt = _neighbour(anchor, block, scripts, forward=True)
         if nxt is not None and not nxt[0].isspace():
             merged = NavigableString(str(anchor) + str(nxt))
             nxt.extract()
@@ -103,7 +104,7 @@ def _block(el: Tag) -> Tag:
 
 
 def _neighbour(
-    start: Tag | NavigableString, block: Tag, *, forward: bool
+    start: Tag | NavigableString, block: Tag, scripts: set[int], *, forward: bool
 ) -> NavigableString | None:
     """The nearest non-empty plain string beside start, with only inline tags between."""
     elements = start.next_elements if forward else start.previous_elements
@@ -115,15 +116,21 @@ def _neighbour(
             continue
         if type(item) is not NavigableString or not item:
             continue
-        return item if _inline_path(item, block) else None
+        return item if _inline_path(item, block, scripts, start) else None
     return None
 
 
-def _inline_path(s: NavigableString, block: Tag) -> bool:
-    """s sits in block with only inline tags between (not inside a heading or cell)."""
+def _inline_path(
+    s: NavigableString, block: Tag, scripts: set[int], start: Tag | NavigableString
+) -> bool:
+    """s sits in block with only inline tags between, and not in a sibling script.
+
+    Gluing into a sibling script nests it: x<sub>i</sub><sup>2</sup> would read x_(i^2).
+    """
+    own = {id(parent) for parent in start.parents}
     for parent in s.parents:
         if parent is block:
             return True
-        if parent.name not in _INLINE:
+        if parent.name not in _INLINE or (id(parent) in scripts and id(parent) not in own):
             return False
     return False

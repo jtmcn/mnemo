@@ -146,3 +146,25 @@ def test_block_with_script_style_is_not_a_script() -> None:
     body = _body('<table><tr><td>a</td><td style="vertical-align: sub">b</td></tr></table>')
     inline_scripts(body, {})
     assert [td.get_text() for td in body.find_all("td")] == ["a", "b"]
+
+
+def test_sub_then_sup_stay_siblings(tmp_path: Path) -> None:
+    assert "σ_i^2 here" in _text(tmp_path, "<p>Var σ<sub>i</sub><sup>2</sup> here</p>")
+
+
+def test_sup_then_sub_stay_siblings(tmp_path: Path) -> None:
+    assert "x^2_i," in _text(tmp_path, "<p>so x<sup>2</sup><sub>i</sub>, then</p>")
+
+
+def test_adjacent_sups_stay_flat(tmp_path: Path) -> None:
+    assert "a^b^c" in _text(tmp_path, "<p>so a<sup>b</sup><sup>c</sup> then</p>")
+
+
+def test_nested_sup_keeps_nesting(tmp_path: Path) -> None:
+    assert "x^(a^b)" in _text(tmp_path, "<p>so x<sup>a<sup>b</sup></sup> then</p>")
+
+
+def test_footnote_after_exponent_not_glued(tmp_path: Path) -> None:
+    out = _text(tmp_path, '<p>E = mc<sup>2</sup><sup><a href="#f4">4</a></sup> holds</p>')
+    assert "mc^2" in out
+    assert "mc^24" not in out
