@@ -375,7 +375,13 @@ def reindex(
         missing = set(book_ids) - {b.id for b in books}
         if missing:
             raise ValueError(f"Unknown book id(s): {', '.join(sorted(missing))}")
-        books = [b for b in books if b.id in book_ids]
+        # Byte-twins come along: storing a selected Book absorbs them, so they need their own row.
+        hashes = {
+            hash_file(Path(b.file_path))
+            for b in books
+            if b.id in book_ids and b.file_path and Path(b.file_path).exists()
+        }
+        books = [b for b in books if b.id in book_ids or b.file_hash in hashes]
 
     # A real round-trip is the only check that catches a bad key or model.
     if embed:

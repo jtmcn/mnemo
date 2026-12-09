@@ -358,6 +358,27 @@ class TestReindex:
         assert by_id[older.id].status == "merged"
         assert by_id[older.id].message == f"same file as {newer.id}"
 
+    def test_reindex_selected_book_reports_the_twin_it_absorbs(self, tmp_path: Path, temp_db: Path):
+        """A byte-identical entry outside the selection is folded and reported, not lost."""
+        import shutil
+
+        older_file = self._epub(tmp_path, "older", "Older", "Older body text.")
+        newer_file = self._epub(tmp_path, "newer", "Newer", "Newer body text.")
+        older, _ = add(older_file, temp_db)
+        newer, _ = add(newer_file, temp_db)
+        shutil.copy(newer_file, older_file)
+
+        results = reindex(db_path=temp_db, embed=False, book_ids=[older.id]).rows
+
+        conn = get_connection(temp_db)
+        remaining = [b.id for b in BookRepository(conn).list_all()]
+        conn.close()
+        assert remaining == [older.id]
+        by_id = {r.book_id: r for r in results}
+        assert by_id[older.id].status == "success"
+        assert by_id[newer.id].status == "merged"
+        assert by_id[newer.id].message == f"same file as {older.id}"
+
     def test_reindex_skips_missing_epub(self, sample_epub: Path, temp_db: Path):
         """Reindex skips books whose EPUB no longer exists on disk."""
         import shutil
