@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup, Tag
 from mnemo.chunking.chunker import Chunker
 from mnemo.epub import EPUBParser
 from mnemo.epub._classify import _is_math
+from mnemo.epub._extract import _table_to_text
 from mnemo.epub.content import _extract_math
 from mnemo.epub.metadata import extract_metadata, normalize_isbn, normalize_isbn_lenient
 from mnemo.models import Book, ContentType
@@ -271,6 +272,34 @@ class TestWordBoundaryFix:
         all_text = " ".join(b.content for b in text_blocks)
         assert "boldtext" not in all_text
         assert "bold text" in all_text
+
+
+class TestTableCellSpacing:
+    def _table(self, tmp_path: Path, cell: str) -> str:
+        body = f"<table><tr><th>Cost</th></tr><tr><td>{cell}</td></tr></table>"
+        epub = create_epub_from_toc(
+            tmp_path / "t.epub", {"ch1.xhtml": body}, [("Ch 1", "ch1.xhtml", [])]
+        )
+        blocks = EPUBParser().parse(epub)[1]
+        return next(b.content for b in blocks if b.content_type == ContentType.TABLE)
+
+    def test_spaces_between_spans_kept(self, tmp_path: Path) -> None:
+        cell = "<span>O(n) </span>time, <span>O(1) </span>space"
+        assert "| O(n) time, O(1) space |" in self._table(tmp_path, cell)
+
+    def test_code_spans_in_cell_not_spaced(self) -> None:
+        # Unit level: the EPUB fixture pretty-prints, adding whitespace between spans.
+        cell = "<span>Schedule</span><span>::</span><span>builder</span><span>()</span>"
+        table = _make_tag(f"<table><tr><td>{cell}</td></tr></table>")
+        assert _table_to_text(table) == "| Schedule::builder() |\n| ------------------- |"
+
+    def test_line_break_in_cell_is_a_space(self) -> None:
+        table = _make_tag("<table><tr><td>Line one<br/>Line two</td></tr></table>")
+        assert _table_to_text(table).startswith("| Line one Line two |")
+
+    def test_paragraphs_in_cell_are_spaced(self) -> None:
+        table = _make_tag("<table><tr><td><p>Para</p><p>Two</p></td></tr></table>")
+        assert _table_to_text(table).startswith("| Para Two |")
 
 
 class TestSemicolonAuthorSplit:

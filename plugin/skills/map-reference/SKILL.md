@@ -78,6 +78,8 @@ own path and range; skip any already shown in `get_summaries(book_id,
 "reference", depth)` for that depth. If the user wants a section read in full
 rather than skimmed, read all of it in calls of at most 20 chunks, and say "read
 in full" instead of "skimmed".
+If a result starts with `[Partial: …]`, it stopped early to stay under the output
+limit: read on from the sequence it names before moving to the next range.
 
 ### 4. Update the front page
 
@@ -119,7 +121,7 @@ If `get_book_structure` returns "No sections found.", a single section, or no
 useful top level:
 
 1. Look for section markers ("Section 4", "4.2.1", "Article III") in the first
-   60 chunks (three 20-chunk calls), or in a contents list if the book has one.
+   60 chunks (three 20-chunk calls, plus any a `[Partial: …]` result names), or in a contents list if the book has one.
    Don't read the whole book to find them. If you find them, use those as units with
    `section_path` `[]` (or the nearest real heading path) and labels like
    "Section 4 (chunks 60–81)".

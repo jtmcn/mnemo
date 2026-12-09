@@ -21,6 +21,7 @@ from mnemo.epub._models import (
     FRONT_MATTER_STEMS,
     MATHML_ELEMENTS,
 )
+from mnemo.epub._scripts import inline_scripts, script_classes
 from mnemo.models import ContentType
 from mnemo.parsing.models import ContentBlock
 
@@ -99,6 +100,9 @@ def extract_content(
     blocks: list[ContentBlock] = []
     # TOC paths corrected from their headings, shared so later entries see the fix.
     retitled: dict[tuple[str, ...], list[str]] = {}
+    classes = script_classes(
+        _decoded(item.get_content()) for item in epub_book.get_items_of_type(ebooklib.ITEM_STYLE)
+    )
 
     # Get items in spine order
     spine_items = []
@@ -133,16 +137,14 @@ def extract_content(
                 section_path = [label]
 
         # Parse HTML content
-        content = item.get_content()
-        if isinstance(content, bytes):
-            content = content.decode("utf-8", errors="replace")
-
-        soup = BeautifulSoup(content, "lxml")
+        soup = BeautifulSoup(_decoded(item.get_content()), "lxml")
 
         # Find body content
         body = soup.find("body")
         if not body:
             continue
+
+        inline_scripts(body, classes)
 
         # Extract blocks from body
         cursor = _SectionCursor(section_path, anchors, retitled=retitled)
@@ -150,6 +152,10 @@ def extract_content(
         blocks.extend(item_blocks)
 
     return blocks
+
+
+def _decoded(content: str | bytes) -> str:
+    return content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content
 
 
 @dataclass
@@ -485,6 +491,9 @@ def _extract_math(element: Tag) -> str:
     return element.get_text(separator="")
 
 
+_CELL_BLOCKS = ["p", "div", "li", "dt", "dd", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
 def _table_to_text(table: Tag) -> str:
     """Convert HTML table to searchable pipe-delimited text.
 
@@ -505,7 +514,12 @@ def _table_to_text(table: Tag) -> str:
     for tr in table.find_all("tr"):
         cells = []
         for td in tr.find_all(["th", "td"]):
-            cell_text = td.get_text(strip=True)
+            # Join as rendered: per-fragment strip drops spaces, a separator breaks code tables.
+            for br in td.find_all("br"):
+                br.replace_with(" ")
+            for child in td.find_all(_CELL_BLOCKS):
+                child.insert_after(" ")
+            cell_text = _normalize_text(td.get_text())
             # Escape pipes in cell content
             cell_text = cell_text.replace("|", "\\|")
             cells.append(cell_text)

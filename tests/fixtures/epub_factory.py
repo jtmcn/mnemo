@@ -360,13 +360,28 @@ def create_epub_with_nested_toc(output_path: Path | None = None, ncx_only: bool 
 TocEntry = tuple[str, str, list["TocEntry"]]
 
 
-def create_epub_from_toc(output_path: Path, files: dict[str, str], toc: list[TocEntry]) -> Path:
-    """An EPUB of the given file bodies (spine in dict order) and a (title, href, children) TOC."""
+def create_epub_from_toc(
+    output_path: Path,
+    files: dict[str, str],
+    toc: list[TocEntry],
+    stylesheet: str | None = None,
+) -> Path:
+    """An EPUB of the given file bodies (spine in dict order) and a (title, href, children) TOC.
+
+    A stylesheet, when given, is added as style.css and linked from every file.
+    """
     book = epub.EpubBook()
     book.set_identifier("test-toc-shape-epub-id")
     book.set_title("TOC Shape Book")
     book.set_language("en")
     book.add_author("Test Author")
+
+    if stylesheet is not None:
+        book.add_item(
+            epub.EpubItem(
+                uid="style", file_name="style.css", media_type="text/css", content=stylesheet
+            )
+        )
 
     items = []
     for name, body in files.items():
@@ -375,6 +390,8 @@ def create_epub_from_toc(output_path: Path, files: dict[str, str], toc: list[Toc
             f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{name}</title></head>'
             f"<body>{body}</body></html>".encode()
         )
+        if stylesheet is not None:
+            item.add_link(href="style.css", rel="stylesheet", type="text/css")
         book.add_item(item)
         items.append(item)
 

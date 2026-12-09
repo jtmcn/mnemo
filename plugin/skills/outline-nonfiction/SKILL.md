@@ -87,6 +87,8 @@ For each missing unit, one at a time:
 
 1. Read it with `get_book_chunks(book_id, start, end)`, at most 20 chunks per
    call (e.g. 40–59, then 60–71).
+   If a result starts with `[Partial: …]`, it stopped early to stay under the
+   output limit: read on from the sequence it names before moving to the next range.
 2. Write the summary (format below).
 3. Save it with `save_section_summary(book_id, "nonfiction", section_path, label,
    start_sequence, end_sequence, content)` **before reading the next unit**.
