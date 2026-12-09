@@ -206,9 +206,9 @@ class BookRepository:
             title: New title (if provided)
             authors: New author list (if provided)
             isbn: New ISBN (if provided)
-            publisher: Publisher name (if provided)
-            year: Publication year (if provided)
-            description: Book description (if provided)
+            publisher: Publisher name (if provided); empty string clears it
+            year: Publication year (if provided); empty string clears it
+            description: Book description (if provided); empty string clears it
             collection: Collection name (if provided); empty string clears it
 
         Returns:
@@ -233,13 +233,13 @@ class BookRepository:
             values.append(isbn if isbn else None)
         if publisher is not None:
             fields.append("publisher = ?")
-            values.append(publisher)
+            values.append(publisher or None)
         if year is not None:
             fields.append("year = ?")
-            values.append(year)
+            values.append(year or None)
         if description is not None:
             fields.append("description = ?")
-            values.append(description)
+            values.append(description or None)
         if collection is not None:
             fields.append("collection = ?")
             # Empty string means "clear collection" (store as NULL)

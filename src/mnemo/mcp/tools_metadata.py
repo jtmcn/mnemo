@@ -5,6 +5,7 @@ Registers: list_available_books, get_book_info, update_book_metadata, enrich_boo
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 
 from fastmcp import Context
@@ -19,6 +20,8 @@ from mnemo.search import SearchService
 from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
 
 logger = logging.getLogger(__name__)
+
+_YEAR = re.compile(r"\d{4}")
 
 
 def _same_authors(a: list[str], b: list[str]) -> bool:
@@ -130,11 +133,15 @@ def _update_book_metadata_impl(
     authors: list[str] | None = None,
     isbn: str | None = None,
     collection: str | None = None,
+    publisher: str | None = None,
+    year: str | None = None,
+    description: str | None = None,
 ) -> str:
     """Update book metadata implementation - see update_book_metadata for docs."""
     logger.info(
         f"update_book_metadata: book_id={book_id}, title={title!r}, "
-        f"authors={authors!r}, isbn={isbn!r}, collection={collection!r}"
+        f"authors={authors!r}, isbn={isbn!r}, collection={collection!r}, "
+        f"publisher={publisher!r}, year={year!r}, description={description!r}"
     )
 
     # Validate book_id
@@ -142,12 +149,25 @@ def _update_book_metadata_impl(
         return "Error: book_id must be a 6-character identifier"
 
     # Validate at least one field (before normalization so isbn="" counts)
-    if title is None and authors is None and isbn is None and collection is None:
-        return "Error: At least one of title, authors, isbn, or collection must be provided"
+    fields = (title, authors, isbn, collection, publisher, year, description)
+    if all(f is None for f in fields):
+        return (
+            "Error: At least one of title, authors, isbn, collection, publisher, "
+            "year, or description must be provided"
+        )
 
     # Validate title not empty
     if title is not None and not title.strip():
         return "Error: title cannot be empty"
+
+    if publisher is not None:
+        publisher = publisher.strip()
+    if description is not None:
+        description = description.strip()
+    if year is not None:
+        year = year.strip()
+        if year and not _YEAR.fullmatch(year):
+            return f"Error: Invalid year: {year!r}. Expected four digits, e.g. 2021."
 
     # Normalize empty isbn: treat "" as "clear ISBN" (store NULL in DB)
     if isbn is not None and isbn.strip() == "":
@@ -169,6 +189,9 @@ def _update_book_metadata_impl(
             title=title,
             authors=authors,
             isbn=isbn,
+            publisher=publisher,
+            year=year,
+            description=description,
             collection=collection,
         )
 
@@ -376,13 +399,19 @@ def update_book_metadata(
     authors: list[str] | None = None,
     isbn: str | None = None,
     collection: str | None = None,
+    publisher: str | None = None,
+    year: str | None = None,
+    description: str | None = None,
 ) -> str:
-    """Update a book's metadata (title, authors, ISBN, or collection).
+    """Update a book's metadata (title, authors, ISBN, collection, publisher, year, description).
 
     Changes are saved immediately and reflected in search results and book info
-    lookups. Pass isbn as an empty string to clear it. Pass collection as an
-    empty string to remove a book from its collection. At least one field must
-    be provided.
+    lookups. Pass isbn, publisher, year or description as an empty string to
+    clear it. Pass collection as an empty string to remove a book from its
+    collection. At least one field must be provided.
+
+    Use this to set publisher, year or description when enrich_book finds them
+    but won't apply them.
 
     For new ingests, prefer passing `collection` directly to `add_book` instead
     of ingesting first and then updating here.
@@ -395,6 +424,9 @@ def update_book_metadata(
         authors: New list of author names (replaces all existing authors)
         isbn: New ISBN for the book (empty string clears ISBN)
         collection: Collection name to group related books (empty string removes from collection)
+        publisher: Publisher name (empty string clears it)
+        year: Four-digit publication year, e.g. "2021" (empty string clears it)
+        description: Short description of the book (empty string clears it)
     """
     return _update_book_metadata_impl(
         book_id,
@@ -405,6 +437,9 @@ def update_book_metadata(
         authors,
         isbn,
         collection,
+        publisher,
+        year,
+        description,
     )
 
 
