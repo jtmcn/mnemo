@@ -46,7 +46,8 @@ def inline_scripts(body: Tag, classes: dict[str, str]) -> None:
         if not mark or _skipped(el):
             continue
         text = el.get_text().strip()
-        if not text:
+        # Punctuation between footnote references (<sup>,</sup>) is no exponent.
+        if not any(c.isalnum() for c in text):
             continue
         marker = f"{mark}{text}" if text.isalnum() else f"{mark}({text})"
         block = _block(el)

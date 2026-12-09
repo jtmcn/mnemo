@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup, Tag
 from mnemo.chunking.chunker import Chunker
 from mnemo.epub import EPUBParser
 from mnemo.epub._classify import _is_math
+from mnemo.epub._extract import _table_to_text
 from mnemo.epub.content import _extract_math
 from mnemo.epub.metadata import extract_metadata, normalize_isbn, normalize_isbn_lenient
 from mnemo.models import Book, ContentType
@@ -286,8 +287,11 @@ class TestTableCellSpacing:
         cell = "<span>O(n) </span>time, <span>O(1) </span>space"
         assert "| O(n) time, O(1) space |" in self._table(tmp_path, cell)
 
-    def test_adjacent_spans_not_joined(self, tmp_path: Path) -> None:
-        assert "| a strategy |" in self._table(tmp_path, "<span>a</span><span>strategy</span>")
+    def test_code_spans_in_cell_not_spaced(self) -> None:
+        # Unit level: the EPUB fixture pretty-prints, adding whitespace between spans.
+        cell = "<span>Schedule</span><span>::</span><span>builder</span><span>()</span>"
+        table = _make_tag(f"<table><tr><td>{cell}</td></tr></table>")
+        assert _table_to_text(table) == "| Schedule::builder() |\n| ------------------- |"
 
 
 class TestSemicolonAuthorSplit:

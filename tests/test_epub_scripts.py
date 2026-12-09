@@ -91,3 +91,11 @@ def test_heading_untouched(tmp_path: Path) -> None:
     )
     paths = {tuple(b.section_path) for b in EPUBParser().parse(epub)[1]}
     assert not any("^" in part for path in paths for part in path)
+
+
+def test_punctuation_only_script_untouched(tmp_path: Path) -> None:
+    body = (
+        '<p>thoughts,<sup><a href="#n2">2</a></sup><sup>,</sup>'
+        '<sup><a href="#n3">3</a></sup> and more</p>'
+    )
+    assert "^" not in _text(tmp_path, body)
