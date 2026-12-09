@@ -20,6 +20,9 @@ from mnemo.storage import BookRepository, ChunkRepository
 
 logger = logging.getLogger(__name__)
 
+# The client caps tokens, not chars: dense text overflowed at 52.5k chars, so keep a margin.
+CHUNK_RANGE_BUDGET = 40_000
+
 # Implementation functions (testable directly via DI)
 
 
@@ -157,6 +160,7 @@ def _get_book_chunks_impl(
     start_sequence: int,
     end_sequence: int,
     chunk_repo: ChunkRepository | None = None,
+    max_chars: int = CHUNK_RANGE_BUDGET,
 ) -> str:
     """Get book chunks implementation - see get_book_chunks for docs."""
     logger.info(f"get_book_chunks: book_id={book_id}, start={start_sequence}, end={end_sequence}")
@@ -182,15 +186,29 @@ def _get_book_chunks_impl(
         if not chunks:
             return "Error: No chunks found in range"
 
-        lines = []
+        parts: list[str] = []
+        used = 0
         for chunk in chunks:
             section = " > ".join(chunk.section_path) if chunk.section_path else "Unknown"
-            lines.append(f"**[Seq {chunk.sequence}] {chunk.content_type.value} | {section}**")
-            lines.append("")
-            lines.append(chunk.content)
-            lines.append("")
+            header = f"**[Seq {chunk.sequence}] {chunk.content_type.value} | {section}**"
+            part = f"{header}\n\n{chunk.content}\n"
+            if parts and used + len(part) + 1 > max_chars:
+                break
+            parts.append(part)
+            used += len(part) + 1
 
-        return "\n".join(lines)
+        body = "\n".join(parts)
+        if len(parts) == len(chunks):
+            return body
+        last = chunks[len(parts) - 1].sequence
+        nxt = chunks[len(parts)].sequence
+        return (
+            f"[Partial: seq {start_sequence}–{last} of {start_sequence}–{end_sequence}. "
+            f"Continue from seq {nxt}.]\n\n{body}\n"
+            f"[Stopped before seq {nxt} to stay under ~{max_chars} chars. Continue with "
+            f'get_book_chunks(book_id="{book_id}", start_sequence={nxt}, '
+            f"end_sequence={end_sequence}).]"
+        )
 
     except Exception as e:
         logger.exception("get_book_chunks failed")
@@ -309,7 +327,8 @@ def get_book_chunks(
     Returns up to 20 consecutive chunks ordered by sequence number, as markdown
     with content, section path, content type, and sequence number, or an error
     message starting with "Error:". Use after search_books to read surrounding
-    context.
+    context. A long range may stop early; its first and last lines then say so
+    and name the call that continues it.
 
     Args:
         book_id: 6-character book identifier (from list_available_books)

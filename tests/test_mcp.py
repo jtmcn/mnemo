@@ -1710,6 +1710,37 @@ class TestGetBookChunks:
         assert result.startswith("Error:")
         assert "No chunks" in result
 
+    def test_stops_at_budget_with_continuation(self, temp_db):
+        from mnemo.mcp.tools_search import _get_book_chunks_impl
+        from mnemo.storage import ChunkRepository
+
+        repo = ChunkRepository(temp_db["conn"])
+        full = _get_book_chunks_impl("abc123", 0, 4, repo)
+        budget = full.index("**[Seq 2]")  # room for seq 0-1 only (notes excluded from the budget)
+        result = _get_book_chunks_impl("abc123", 0, 4, repo, max_chars=budget)
+        assert "[Seq 1]" in result
+        assert "[Seq 2]" not in result
+        assert result.startswith("[Partial: seq 0–1 of 0–4. Continue from seq 2.]")
+        assert 'get_book_chunks(book_id="abc123", start_sequence=2, end_sequence=4)' in result
+
+    def test_no_note_when_everything_fits(self, temp_db):
+        from mnemo.mcp.tools_search import _get_book_chunks_impl
+        from mnemo.storage import ChunkRepository
+
+        result = _get_book_chunks_impl("abc123", 0, 4, ChunkRepository(temp_db["conn"]))
+        assert "Stopped before" not in result
+        assert "Partial" not in result
+
+    def test_oversized_first_chunk_returned(self, temp_db):
+        from mnemo.mcp.tools_search import _get_book_chunks_impl
+        from mnemo.storage import ChunkRepository
+
+        repo = ChunkRepository(temp_db["conn"])
+        result = _get_book_chunks_impl("abc123", 0, 4, repo, max_chars=10)
+        assert "[Seq 0]" in result
+        assert "[Seq 1]" not in result
+        assert "start_sequence=1, end_sequence=4" in result
+
 
 class TestAddBookChunkParams:
     """Tests for chunk size parameters on add_book."""
