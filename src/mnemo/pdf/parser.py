@@ -29,7 +29,7 @@ from pdfminer.utils import decode_text
 
 from mnemo.models import Book, ContentType, is_boilerplate_section
 from mnemo.parsing.models import ContentBlock
-from mnemo.parsing.text import is_monospace_font, split_authors
+from mnemo.parsing.text import expand_ligatures, is_monospace_font, split_authors
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,11 @@ _SECTION_SIZE_RATIO = 0.75
 # An entry's heading is the largest of its first few boxes (a "CHAPTER 2" label sits above it).
 _HEADING_BOXES = 3
 _CHAPTER_PREFIX = re.compile(r"^(?:chapter|part)\s+\w+\s*[.:\-\u2013\u2014]?\s*")
+
+# Some fonts follow a ligature with a space glyph drawn over the next letter: measured
+# gaps run ~0.15 of the space's width, against ~1.0 for a real word space.
+_LIGATURE_SPACE_GAP = 0.5
+_LIGATURE_CHARS = frozenset("\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06")
 
 # (page index, negated y) so that ascending order is reading order.
 _Position = tuple[int, float]
@@ -253,7 +258,7 @@ class PdfParser:
                     box, size, chapter_size if i < 0 else back_size
                 ):
                     # Front or back matter (a foreword, a glossary) the outline leaves out.
-                    unlisted = parent = [_WHITESPACE.sub(" ", box.get_text()).strip()]
+                    unlisted = parent = [_WHITESPACE.sub(" ", _box_text(box)).strip()]
                 if unlisted:
                     path = unlisted
                 elif i >= 0 and styled[i] and parent:
@@ -271,7 +276,7 @@ class PdfParser:
                 else:
                     if code_run:
                         _flush()
-                    text = _SOFT_HYPHEN_BREAK.sub("", box.get_text())
+                    text = _SOFT_HYPHEN_BREAK.sub("", _box_text(box))
                     text = _KEPT_HYPHEN_BREAK.sub("-", text)
                     text_run.append(_WHITESPACE.sub(" ", text).strip())
 
@@ -311,7 +316,7 @@ class PdfParser:
                     seen[i] = seen.get(i, 0) + 1
                     size = max((char.size for char in chars), default=0.0)
                     if size > heads.get(i, (0.0, ""))[0]:
-                        heads[i] = (size, box.get_text().strip())
+                        heads[i] = (size, _box_text(box).strip())
         return heads
 
     def _upright_layout(
@@ -340,6 +345,33 @@ class PdfParser:
             char for box in layout if isinstance(box, LTTextBox) for char in _visible_chars(box)
         ]
         return sum(char.upright for char in chars), len(chars)
+
+
+def _box_text(box: LTTextBox) -> str:
+    """The box's text with ligatures spelled out and the stray spaces after them dropped."""
+    parts: list[str] = []
+    for line in box:
+        if not isinstance(line, LTTextLine):
+            continue
+        items = list(line)
+        for k, item in enumerate(items):
+            if 0 < k < len(items) - 1 and _is_ligature_space(items[k - 1], item, items[k + 1]):
+                continue
+            parts.append(item.get_text())
+    return expand_ligatures("".join(parts))
+
+
+def _is_ligature_space(before: object, space: object, after: object) -> bool:
+    """Whether space is a glyph after a ligature that overlaps the letter following it."""
+    return (
+        isinstance(space, LTChar)
+        and space.get_text().isspace()
+        and isinstance(before, LTChar)
+        and before.get_text() in _LIGATURE_CHARS
+        and isinstance(after, LTChar)
+        and not after.get_text().isspace()
+        and after.x0 - before.x1 < _LIGATURE_SPACE_GAP * space.width
+    )
 
 
 def _visible_chars(box: LTTextBox) -> list[LTChar]:
@@ -452,4 +484,4 @@ def _listing_text(lines: list[LTTextLine]) -> str:
     for line in lines:
         indent = round((line.x0 - left) / char_width) if char_width else 0
         rebuilt.append(" " * indent + line.get_text().rstrip())
-    return "\n".join(rebuilt)
+    return expand_ligatures("\n".join(rebuilt))
