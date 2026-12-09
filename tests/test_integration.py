@@ -379,6 +379,17 @@ class TestReindex:
         assert by_id[newer.id].status == "merged"
         assert by_id[newer.id].message == f"same file as {older.id}"
 
+    def test_reindex_selected_unreadable_file_is_a_failed_row(self, tmp_path: Path, temp_db: Path):
+        """An unreadable selected file is reported like any per-book failure, not raised."""
+        path = self._epub(tmp_path, "locked", "Locked", "Locked body text.")
+        book, _ = add(path, temp_db)
+        path.chmod(0)
+        try:
+            rows = reindex(db_path=temp_db, embed=False, book_ids=[book.id]).rows
+        finally:
+            path.chmod(0o644)
+        assert [(r.book_id, r.status) for r in rows] == [(book.id, "failed")]
+
     def test_reindex_skips_missing_epub(self, sample_epub: Path, temp_db: Path):
         """Reindex skips books whose EPUB no longer exists on disk."""
         import shutil

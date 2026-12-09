@@ -376,11 +376,7 @@ def reindex(
         if missing:
             raise ValueError(f"Unknown book id(s): {', '.join(sorted(missing))}")
         # Byte-twins come along: storing a selected Book absorbs them, so they need their own row.
-        hashes = {
-            hash_file(Path(b.file_path))
-            for b in books
-            if b.id in book_ids and b.file_path and Path(b.file_path).exists()
-        }
+        hashes = {_current_hash(b) for b in books if b.id in book_ids} - {None}
         books = [b for b in books if b.id in book_ids or b.file_hash in hashes]
 
     # A real round-trip is the only check that catches a bad key or model.
@@ -443,6 +439,16 @@ def reindex(
             rows.append(ReindexRow(stored.book.id, stored.book.title, "success", stored.chunks))
 
     return ReindexReport(_relabel_folded(rows, file_hashes, db_path))
+
+
+def _current_hash(book: Book) -> str | None:
+    """Hash of book's source file now, or None if it can't be read (the loop reports why)."""
+    if not book.file_path:
+        return None
+    try:
+        return hash_file(Path(book.file_path))
+    except OSError:
+        return None
 
 
 def _reindex_plan(
