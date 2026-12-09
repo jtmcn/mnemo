@@ -273,6 +273,23 @@ class TestWordBoundaryFix:
         assert "bold text" in all_text
 
 
+class TestTableCellSpacing:
+    def _table(self, tmp_path: Path, cell: str) -> str:
+        body = f"<table><tr><th>Cost</th></tr><tr><td>{cell}</td></tr></table>"
+        epub = create_epub_from_toc(
+            tmp_path / "t.epub", {"ch1.xhtml": body}, [("Ch 1", "ch1.xhtml", [])]
+        )
+        blocks = EPUBParser().parse(epub)[1]
+        return next(b.content for b in blocks if b.content_type == ContentType.TABLE)
+
+    def test_spaces_between_spans_kept(self, tmp_path: Path) -> None:
+        cell = "<span>O(n) </span>time, <span>O(1) </span>space"
+        assert "| O(n) time, O(1) space |" in self._table(tmp_path, cell)
+
+    def test_adjacent_spans_not_joined(self, tmp_path: Path) -> None:
+        assert "| a strategy |" in self._table(tmp_path, "<span>a</span><span>strategy</span>")
+
+
 class TestSemicolonAuthorSplit:
     """Tests for PARSE-02: semicolon-delimited author splitting."""
 

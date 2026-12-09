@@ -505,7 +505,8 @@ def _table_to_text(table: Tag) -> str:
     for tr in table.find_all("tr"):
         cells = []
         for td in tr.find_all(["th", "td"]):
-            cell_text = td.get_text(strip=True)
+            # Same join as prose: stripping each fragment and gluing drops inter-span spaces.
+            cell_text = _normalize_text(td.get_text(separator=" ", strip=True))
             # Escape pipes in cell content
             cell_text = cell_text.replace("|", "\\|")
             cells.append(cell_text)
