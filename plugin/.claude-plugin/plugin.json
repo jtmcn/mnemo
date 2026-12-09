@@ -1,6 +1,6 @@
 {
   "name": "mnemo",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "description": "Skills for book summaries kept in mnemo: spoiler-safe fiction recaps, non-fiction outlines and reference maps. Requires the mnemo MCP server.",
   "author": {
     "name": "Joel"
