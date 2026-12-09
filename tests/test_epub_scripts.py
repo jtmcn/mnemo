@@ -1,0 +1,93 @@
+"""Tests for superscript and subscript handling in EPUB extraction."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from mnemo.epub import EPUBParser
+from mnemo.epub._scripts import script_classes
+from tests.fixtures.epub_factory import create_epub_from_toc
+
+CSS = ".up {vertical-align: super} .dn {Vertical-Align:Sub} .lnk:link {vertical-align: super}"
+
+
+def _text(tmp_path: Path, body: str, css: str | None = CSS) -> str:
+    epub = create_epub_from_toc(
+        tmp_path / "s.epub", {"ch1.xhtml": body}, [("Ch 1", "ch1.xhtml", [])], stylesheet=css
+    )
+    return "\n".join(b.content for b in EPUBParser().parse(epub)[1])
+
+
+def test_script_classes_simple_selectors_only() -> None:
+    css = (
+        ".a, .b {vertical-align: super} .c .d {vertical-align: super} "
+        ".e:link {vertical-align: super} .f {vertical-align:sub}"
+    )
+    assert script_classes([css]) == {"a": "^", "b": "^", "f": "_"}
+
+
+def test_sup_tag(tmp_path: Path) -> None:
+    assert "O(2^n) time." in _text(tmp_path, "<p>Fibonacci is O(2<sup>n</sup>) time.</p>")
+
+
+def test_css_class_superscript(tmp_path: Path) -> None:
+    body = '<p><span>O(2</span><span class="up">n</span><span>) </span>time</p>'
+    assert "O(2^n) time" in _text(tmp_path, body)
+
+
+def test_css_class_in_table_cell(tmp_path: Path) -> None:
+    body = (
+        "<table><tr><th>F</th></tr><tr><td>"
+        '<span>O(2</span><span class="up">n</span><span>) </span>time'
+        "</td></tr></table>"
+    )
+    assert "| O(2^n) time |" in _text(tmp_path, body)
+
+
+def test_subscript(tmp_path: Path) -> None:
+    assert "log_2 n" in _text(tmp_path, '<p>log<span class="dn">2</span> n</p>')
+
+
+def test_multi_char_wrapped(tmp_path: Path) -> None:
+    assert "n^(i+1)" in _text(tmp_path, "<p>n<sup>i+1</sup></p>")
+
+
+def test_inline_style(tmp_path: Path) -> None:
+    body = '<p>x<span style="vertical-align: super">2</span></p>'
+    assert "x^2" in _text(tmp_path, body, css=None)
+
+
+def test_pseudo_class_ignored(tmp_path: Path) -> None:
+    assert "^" not in _text(tmp_path, '<p>see <span class="lnk">here</span></p>')
+
+
+def test_footnote_reference_untouched(tmp_path: Path) -> None:
+    out = _text(tmp_path, '<p>Claim<sup><a href="#fn1">1</a></sup>.</p>')
+    assert "^" not in out
+    assert "1" in out
+
+
+def test_space_after_script_kept(tmp_path: Path) -> None:
+    assert "x^2 + y" in _text(tmp_path, "<p>x<sup>2</sup> + y</p>")
+
+
+def test_script_does_not_cross_blocks(tmp_path: Path) -> None:
+    out = _text(tmp_path, "<p>End</p><p><sup>2</sup>Start</p>")
+    assert "End^" not in out
+    assert "^2Start" in out
+
+
+def test_code_block_untouched(tmp_path: Path) -> None:
+    out = _text(tmp_path, "<pre><code>let a = b<sup>2</sup>;</code></pre>")
+    assert "^" not in out
+
+
+def test_heading_untouched(tmp_path: Path) -> None:
+    epub = create_epub_from_toc(
+        tmp_path / "h.epub",
+        {"ch1.xhtml": "<h1>Ch 1</h1><h2>O(n<sup>2</sup>) sorts</h2><p>x</p>"},
+        [("Ch 1", "ch1.xhtml", [])],
+        stylesheet=CSS,
+    )
+    paths = {tuple(b.section_path) for b in EPUBParser().parse(epub)[1]}
+    assert not any("^" in part for path in paths for part in path)

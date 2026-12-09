@@ -21,6 +21,7 @@ from mnemo.epub._models import (
     FRONT_MATTER_STEMS,
     MATHML_ELEMENTS,
 )
+from mnemo.epub._scripts import inline_scripts, script_classes
 from mnemo.models import ContentType
 from mnemo.parsing.models import ContentBlock
 
@@ -99,6 +100,9 @@ def extract_content(
     blocks: list[ContentBlock] = []
     # TOC paths corrected from their headings, shared so later entries see the fix.
     retitled: dict[tuple[str, ...], list[str]] = {}
+    classes = script_classes(
+        _decoded(item.get_content()) for item in epub_book.get_items_of_type(ebooklib.ITEM_STYLE)
+    )
 
     # Get items in spine order
     spine_items = []
@@ -133,16 +137,14 @@ def extract_content(
                 section_path = [label]
 
         # Parse HTML content
-        content = item.get_content()
-        if isinstance(content, bytes):
-            content = content.decode("utf-8", errors="replace")
-
-        soup = BeautifulSoup(content, "lxml")
+        soup = BeautifulSoup(_decoded(item.get_content()), "lxml")
 
         # Find body content
         body = soup.find("body")
         if not body:
             continue
+
+        inline_scripts(body, classes)
 
         # Extract blocks from body
         cursor = _SectionCursor(section_path, anchors, retitled=retitled)
@@ -150,6 +152,10 @@ def extract_content(
         blocks.extend(item_blocks)
 
     return blocks
+
+
+def _decoded(content: str | bytes) -> str:
+    return content.decode("utf-8", errors="replace") if isinstance(content, bytes) else content
 
 
 @dataclass
