@@ -236,6 +236,24 @@ class TestReindex:
         assert results[0].chunks == original_count
         assert results[0].message == ""
 
+    def test_reindex_selected_books_only(self, tmp_path: Path, temp_db: Path):
+        """Only the named Books are re-read."""
+        add(self._epub(tmp_path, "a", "Alpha", "Alpha body text. " * 6), temp_db)
+        b, _ = add(self._epub(tmp_path, "b", "Beta", "Beta body text. " * 6), temp_db)
+        rows = reindex(db_path=temp_db, embed=False, book_ids=[b.id]).rows
+        assert [(r.book_id, r.status) for r in rows] == [(b.id, "success")]
+
+    def test_reindex_unknown_id_touches_nothing(
+        self, sample_epub: Path, temp_db: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A typo'd id stops the run before the embedding preflight."""
+        book, _ = add(sample_epub, temp_db)
+        monkeypatch.setattr(
+            "mnemo.embeddings.Embedder.embed_one", lambda *_: pytest.fail("preflight ran")
+        )
+        with pytest.raises(ValueError, match=r"Unknown book id\(s\): zzz999"):
+            reindex(db_path=temp_db, embed=True, book_ids=[book.id, "zzz999"])
+
     @staticmethod
     def _epub(tmp_path: Path, name: str, title: str, body: str) -> Path:
         return create_test_epub(
@@ -339,6 +357,38 @@ class TestReindex:
         assert by_id[newer.id].status == "success"
         assert by_id[older.id].status == "merged"
         assert by_id[older.id].message == f"same file as {newer.id}"
+
+    def test_reindex_selected_book_reports_the_twin_it_absorbs(self, tmp_path: Path, temp_db: Path):
+        """A byte-identical entry outside the selection is folded and reported, not lost."""
+        import shutil
+
+        older_file = self._epub(tmp_path, "older", "Older", "Older body text.")
+        newer_file = self._epub(tmp_path, "newer", "Newer", "Newer body text.")
+        older, _ = add(older_file, temp_db)
+        newer, _ = add(newer_file, temp_db)
+        shutil.copy(newer_file, older_file)
+
+        results = reindex(db_path=temp_db, embed=False, book_ids=[older.id]).rows
+
+        conn = get_connection(temp_db)
+        remaining = [b.id for b in BookRepository(conn).list_all()]
+        conn.close()
+        assert remaining == [older.id]
+        by_id = {r.book_id: r for r in results}
+        assert by_id[older.id].status == "success"
+        assert by_id[newer.id].status == "merged"
+        assert by_id[newer.id].message == f"same file as {older.id}"
+
+    def test_reindex_selected_unreadable_file_is_a_failed_row(self, tmp_path: Path, temp_db: Path):
+        """An unreadable selected file is reported like any per-book failure, not raised."""
+        path = self._epub(tmp_path, "locked", "Locked", "Locked body text.")
+        book, _ = add(path, temp_db)
+        path.chmod(0)
+        try:
+            rows = reindex(db_path=temp_db, embed=False, book_ids=[book.id]).rows
+        finally:
+            path.chmod(0o644)
+        assert [(r.book_id, r.status) for r in rows] == [(book.id, "failed")]
 
     def test_reindex_skips_missing_epub(self, sample_epub: Path, temp_db: Path):
         """Reindex skips books whose EPUB no longer exists on disk."""

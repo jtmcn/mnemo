@@ -463,6 +463,10 @@ def search(
 
 @app.command()
 def reindex(
+    book: Annotated[
+        list[str] | None,
+        typer.Option("--book", "-b", help="Reindex only this book id (repeatable)"),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show per-book details"),
@@ -472,7 +476,7 @@ def reindex(
         typer.Option("--json", help="Output as JSON"),
     ] = False,
 ) -> None:
-    """Re-index all books in the library.
+    """Re-index all books in the library, or only those named with --book.
 
     Re-parses books, re-chunks content, and regenerates embeddings for every
     book. Useful after upgrading mnemo's chunking or embedding pipeline.
@@ -488,7 +492,8 @@ def reindex(
     books = book_repo.list_all()
     conn.close()
 
-    if not books:
+    book_ids = list(dict.fromkeys(book)) if book else None
+    if not books and book_ids is None:
         if json_output:
             print(json.dumps({"results": [], "success": 0, "skipped": 0, "failed": 0}))
         else:
@@ -496,7 +501,8 @@ def reindex(
         return
 
     if not json_output:
-        console.print(f"Reindexing {len(books)} book(s)...")
+        count = len(book_ids) if book_ids is not None else len(books)
+        console.print(f"Reindexing {count} book(s)...")
 
     preflight_error: str | None = None
     with Progress(
@@ -506,11 +512,12 @@ def reindex(
         disable=json_output,
         transient=True,  # erase the spinner line so it can't outlive the run
     ) as progress:
-        progress.add_task(description="Reindexing all books...", total=None)
+        scope = "selected" if book_ids is not None else "all"
+        progress.add_task(description=f"Reindexing {scope} books...", total=None)
         try:
-            report = reindex_library(embed=True)
+            report = reindex_library(embed=True, book_ids=book_ids)
         except (ValueError, httpx.HTTPError) as e:
-            # Only the embedding preflight escapes here (per-book embedding
+            # Only an unknown id or the embedding preflight escapes here (per-book
             # failures are results), so nothing has been touched. Report after
             # the spinner stops.
             preflight_error = str(e)

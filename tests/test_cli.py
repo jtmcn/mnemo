@@ -376,6 +376,73 @@ class TestMigrateCosine:
 class TestReindex:
     """Tests for the reindex command."""
 
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_book_flag_passes_ids(self, mock_init, mock_conn, mock_list, mock_reindex):
+        """--book names the books to reindex."""
+        mock_list.return_value = [MagicMock()]
+        mock_reindex.return_value = ReindexReport(
+            (ReindexRow("abc123", "Test Book", "success", 50),)
+        )
+        result = runner.invoke(app, ["reindex", "--book", "abc123", "-b", "def456"])
+        assert mock_reindex.call_args.kwargs["book_ids"] == ["abc123", "def456"]
+        assert "Reindexing 2 book(s)" in _plain(result.stdout)
+
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_book_flag_dedupes(self, mock_init, mock_conn, mock_list, mock_reindex):
+        """A repeated id is reindexed once."""
+        mock_list.return_value = [MagicMock()]
+        mock_reindex.return_value = ReindexReport(
+            (ReindexRow("abc123", "Test Book", "success", 50),)
+        )
+        runner.invoke(app, ["reindex", "-b", "abc123", "-b", "abc123"])
+        assert mock_reindex.call_args.kwargs["book_ids"] == ["abc123"]
+
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_without_book_passes_none(self, mock_init, mock_conn, mock_list, mock_reindex):
+        """Without --book the whole library is reindexed."""
+        mock_list.return_value = [MagicMock()]
+        mock_reindex.return_value = ReindexReport(
+            (ReindexRow("abc123", "Test Book", "success", 50),)
+        )
+        runner.invoke(app, ["reindex"])
+        assert mock_reindex.call_args.kwargs["book_ids"] is None
+
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_book_on_empty_library_errors(
+        self, mock_init, mock_conn, mock_list, mock_reindex
+    ):
+        """A typo'd id on an empty library is an error, not "no books"."""
+        mock_list.return_value = []
+        mock_reindex.side_effect = ValueError("Unknown book id(s): zzz999")
+        result = runner.invoke(app, ["reindex", "-b", "zzz999"])
+        assert result.exit_code == 1
+        assert "Unknown book id(s): zzz999" in _plain(result.stdout)
+        assert "No books were changed" in _plain(result.stdout)
+
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_unknown_book_json(self, mock_init, mock_conn, mock_list, mock_reindex):
+        """--json reports an unknown id as an error object."""
+        mock_list.return_value = [MagicMock()]
+        mock_reindex.side_effect = ValueError("Unknown book id(s): zzz999")
+        result = runner.invoke(app, ["reindex", "-b", "zzz999", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == {"error": "Unknown book id(s): zzz999"}
+
     def test_reindex_help(self) -> None:
         """Reindex command help shows description."""
         result = runner.invoke(app, ["reindex", "--help"])
