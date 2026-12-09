@@ -293,6 +293,14 @@ class TestTableCellSpacing:
         table = _make_tag(f"<table><tr><td>{cell}</td></tr></table>")
         assert _table_to_text(table) == "| Schedule::builder() |\n| ------------------- |"
 
+    def test_line_break_in_cell_is_a_space(self) -> None:
+        table = _make_tag("<table><tr><td>Line one<br/>Line two</td></tr></table>")
+        assert _table_to_text(table).startswith("| Line one Line two |")
+
+    def test_paragraphs_in_cell_are_spaced(self) -> None:
+        table = _make_tag("<table><tr><td><p>Para</p><p>Two</p></td></tr></table>")
+        assert _table_to_text(table).startswith("| Para Two |")
+
 
 class TestSemicolonAuthorSplit:
     """Tests for PARSE-02: semicolon-delimited author splitting."""

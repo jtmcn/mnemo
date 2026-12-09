@@ -69,6 +69,9 @@ def inline_scripts(body: Tag, classes: dict[str, str]) -> None:
 
 
 def _mark(el: Tag, classes: dict[str, str]) -> str | None:
+    # A block styled as a script (a td or p) is layout, not an exponent.
+    if el.name not in _INLINE:
+        return None
     if el.name in _TAG_MARKS:
         return _TAG_MARKS[el.name]
     for name in el.get_attribute_list("class"):
@@ -86,6 +89,9 @@ def _skipped(el: Tag) -> bool:
     """Footnote links and code, math or heading text stay as they are."""
     if el.name == "a" or el.find("a") is not None:
         return True
+    link = el.find_parent("a")
+    if link is not None and link.get_text().strip() == el.get_text().strip():
+        return True
     return el.find_parent(_SKIP_ANCESTORS) is not None
 
 
@@ -99,12 +105,25 @@ def _block(el: Tag) -> Tag:
 def _neighbour(
     start: Tag | NavigableString, block: Tag, *, forward: bool
 ) -> NavigableString | None:
-    """The nearest non-empty plain string on one side of start, inside block."""
-    strings = start.find_all_next(string=True) if forward else start.find_all_previous(string=True)
-    for s in strings:
-        if type(s) is not NavigableString or not s:
+    """The nearest non-empty plain string beside start, with only inline tags between."""
+    elements = start.next_elements if forward else start.previous_elements
+    for item in elements:
+        if isinstance(item, Tag):
+            # A <br>, heading, pre or cell boundary ends the run of text.
+            if item.name not in _INLINE:
+                return None
             continue
-        if isinstance(start, Tag) and start in s.parents:
+        if type(item) is not NavigableString or not item:
             continue
-        return s if block in s.parents else None
+        return item if _inline_path(item, block) else None
     return None
+
+
+def _inline_path(s: NavigableString, block: Tag) -> bool:
+    """s sits in block with only inline tags between (not inside a heading or cell)."""
+    for parent in s.parents:
+        if parent is block:
+            return True
+        if parent.name not in _INLINE:
+            return False
+    return False

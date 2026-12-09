@@ -491,6 +491,9 @@ def _extract_math(element: Tag) -> str:
     return element.get_text(separator="")
 
 
+_CELL_BLOCKS = ["p", "div", "li", "dt", "dd", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
 def _table_to_text(table: Tag) -> str:
     """Convert HTML table to searchable pipe-delimited text.
 
@@ -512,6 +515,10 @@ def _table_to_text(table: Tag) -> str:
         cells = []
         for td in tr.find_all(["th", "td"]):
             # Join as rendered: per-fragment strip drops spaces, a separator breaks code tables.
+            for br in td.find_all("br"):
+                br.replace_with(" ")
+            for child in td.find_all(_CELL_BLOCKS):
+                child.insert_after(" ")
             cell_text = _normalize_text(td.get_text())
             # Escape pipes in cell content
             cell_text = cell_text.replace("|", "\\|")
