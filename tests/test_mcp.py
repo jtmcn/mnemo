@@ -207,6 +207,7 @@ class TestUpdateBookMetadataValidation:
         result = _update_book_metadata_impl("abc123")
         assert "Error" in result
         assert "at least one" in result.lower()
+        assert "publisher" in result
 
     def test_update_empty_title(self):
         """Empty title should return error."""
@@ -812,6 +813,62 @@ class TestUpdateBookMetadataIntegration:
         result = _update_book_metadata_impl("xyz789", book_repo, chunk_repo, title="New")
 
         assert "not found" in result.lower()
+
+    def test_update_publisher_and_year(self, temp_db):
+        """update_book_metadata sets publisher and year."""
+        from mnemo.mcp.tools_metadata import _update_book_metadata_impl
+        from mnemo.storage import BookRepository, ChunkRepository
+
+        book_repo = BookRepository(temp_db["conn"])
+        chunk_repo = ChunkRepository(temp_db["conn"])
+        result = _update_book_metadata_impl(
+            "abc123", book_repo, chunk_repo, publisher="No Starch Press", year="2021"
+        )
+
+        assert "**Publisher:** No Starch Press" in result
+        assert "**Year:** 2021" in result
+
+    def test_update_description(self, temp_db):
+        """update_book_metadata sets description."""
+        from mnemo.mcp.tools_metadata import _update_book_metadata_impl
+        from mnemo.storage import BookRepository, ChunkRepository
+
+        book_repo = BookRepository(temp_db["conn"])
+        chunk_repo = ChunkRepository(temp_db["conn"])
+        _update_book_metadata_impl(
+            "abc123", book_repo, chunk_repo, description="A book about testing."
+        )
+
+        assert book_repo.get("abc123").description == "A book about testing."
+
+    def test_empty_string_clears_publisher_year_description(self, temp_db):
+        """Empty strings clear publisher, year and description to NULL."""
+        from mnemo.mcp.tools_metadata import _update_book_metadata_impl
+        from mnemo.storage import BookRepository, ChunkRepository
+
+        book_repo = BookRepository(temp_db["conn"])
+        chunk_repo = ChunkRepository(temp_db["conn"])
+        book_repo.update("abc123", publisher="Wrong", year="1999", description="Wrong book.")
+
+        result = _update_book_metadata_impl(
+            "abc123", book_repo, chunk_repo, publisher="", year="", description=""
+        )
+
+        book = book_repo.get("abc123")
+        assert (book.publisher, book.year, book.description) == (None, None, None)
+        assert "Publisher" not in result
+
+    def test_update_invalid_year(self, temp_db):
+        """A year that isn't four digits is rejected without writing."""
+        from mnemo.mcp.tools_metadata import _update_book_metadata_impl
+        from mnemo.storage import BookRepository, ChunkRepository
+
+        book_repo = BookRepository(temp_db["conn"])
+        chunk_repo = ChunkRepository(temp_db["conn"])
+        result = _update_book_metadata_impl("abc123", book_repo, chunk_repo, year="21st")
+
+        assert result.startswith("Error")
+        assert book_repo.get("abc123").year is None
 
     def test_update_clears_search_cache(self, temp_db):
         """After update, SearchService.invalidate_cache should be called."""
