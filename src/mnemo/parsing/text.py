@@ -21,6 +21,24 @@ _MONOSPACE_FONT_HINTS = (
     "firacode",
 )
 
+# Only the Latin presentation-form ligatures: full NFKC would also rewrite ½ and x².
+_LIGATURES = str.maketrans(
+    {
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "\ufb05": "st",
+        "\ufb06": "st",
+    }
+)
+
+
+def expand_ligatures(text: str) -> str:
+    """Spell typographic ligature characters (U+FB00–FB06) out as their letters."""
+    return text.translate(_LIGATURES)
+
 
 def is_monospace_font(name: str) -> bool:
     """Guess from a font name (Word style or embedded PDF font) whether it is monospace."""

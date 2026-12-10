@@ -246,6 +246,77 @@ def create_cyclic_outline_pdf(output_path: Path) -> Path:
     )
 
 
+@dataclass
+class LigatureLine:
+    """One TJ operand array (the bytes between [ and ]), drawn with ligature glyphs.
+
+    \\001 is fi, \\002 fl and \\003 ffi.
+    """
+
+    tj: bytes
+    heading: bool = False
+    bookmark: str | None = None
+
+
+_LIGATURE_ENCODING = (
+    b"/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [1 /fi /fl /ffi] >>"
+)
+
+
+def create_ligature_pdf(output_path: Path, lines: list[LigatureLine]) -> Path:
+    """One page of lines from y=740; headings are Times-Bold 16pt, body Times-Roman 11pt.
+
+    reportlab can't draw ligature glyphs, so this PDF is written by hand.
+    """
+    content = bytearray()
+    entries: list[tuple[str, int]] = []
+    y, previous_heading = 780, True
+    for line in lines:
+        # Body lines 14pt apart join one paragraph; 40pt keeps a heading its own box.
+        y -= 40 if line.heading or previous_heading else 14
+        previous_heading = line.heading
+        font = b"/F2 16" if line.heading else b"/F1 11"
+        content += b"BT %s Tf 72 %d Td [%s] TJ ET\n" % (font, y, line.tj)
+        if line.bookmark:
+            entries.append((line.bookmark, y + 16))
+
+    first = 7
+    outline_items = [
+        b"<< /Title %s /Parent 6 0 R%s%s /Dest [3 0 R /XYZ 72 %d null] >>"
+        % (
+            _pdf_string(title),
+            b" /Prev %d 0 R" % (first + n - 1) if n else b"",
+            b" /Next %d 0 R" % (first + n + 1) if n < len(entries) - 1 else b"",
+            top,
+        )
+        for n, (title, top) in enumerate(entries)
+    ]
+    outline_ref = b" /Outlines 6 0 R" if entries else b""
+    return _write_raw_pdf(
+        output_path,
+        [
+            b"<< /Type /Catalog /Pages 2 0 R%s >>" % outline_ref,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+            b" /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents %d 0 R >>"
+            % (first + len(entries)),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman %s >>" % _LIGATURE_ENCODING,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold %s >>" % _LIGATURE_ENCODING,
+            b"<< /Type /Outlines /First %d 0 R /Last %d 0 R /Count %d >>"
+            % (first, first + len(entries) - 1, len(entries)),
+            *outline_items,
+            _stream(bytes(content)),
+        ],
+    )
+
+
+def _pdf_string(text: str) -> bytes:
+    """A PDF text string; non-ASCII goes as UTF-16BE hex with a byte-order mark."""
+    if text.isascii():
+        return b"(%s)" % text.encode()
+    return b"<FEFF%s>" % text.encode("utf-16-be").hex().upper().encode()
+
+
 def _stream(content: bytes) -> bytes:
     return b"<< /Length %d >>\nstream\n" % len(content) + content + b"endstream"
 

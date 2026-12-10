@@ -16,12 +16,14 @@ from tests.fixtures.pdf_factory import (
     Footnote,
     Heading,
     Item,
+    LigatureLine,
     PageBreak,
     Para,
     Stamp,
     create_blank_pdf,
     create_cyclic_outline_pdf,
     create_landscape_pdf,
+    create_ligature_pdf,
     create_named_dest_pdf,
     create_test_pdf,
 )
@@ -522,3 +524,92 @@ class TestContentHash:
         book, _ = parse_book(Path("tests/fixtures/sample.epub"))
 
         assert book.content_hash is not None and len(book.content_hash) == 64
+
+
+_DEFINITIONS = b"(De\\001 ) 250 (nitions)"
+
+
+class TestLigatures:
+    """Ligature glyphs that some fonts follow with a space drawn over the next letter."""
+
+    def _parse(
+        self, parser: PdfParser, tmp_path: Path, lines: list[LigatureLine]
+    ) -> list[ContentBlock]:
+        _, blocks = parser.parse(create_ligature_pdf(tmp_path / "book.pdf", lines))
+        return blocks
+
+    def test_space_drawn_over_the_next_glyph_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        tj = b"(the \\001 ) 250 (ve features, a \\002 ) 250 (ute)"
+        blocks = self._parse(parser, tmp_path, [LigatureLine(tj)])
+        assert "the five features, a flute" in blocks[0].content
+
+    def test_real_space_after_ligature_is_kept(self, parser: PdfParser, tmp_path: Path) -> None:
+        blocks = self._parse(parser, tmp_path, [LigatureLine(b"(a sci-\\001 film)")])
+        assert "a sci-fi film" in blocks[0].content
+
+    def test_ligature_at_line_end_keeps_the_line_break(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        lines = [LigatureLine(b"(the core de\\001-)"), LigatureLine(b"(nitions here)")]
+        blocks = self._parse(parser, tmp_path, lines)
+        assert "the core definitions here" in blocks[0].content
+
+    def test_ligature_chapter_headings_still_size_unlisted_front_matter(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # A heading that fails to name its entry leaves no chapter size to spot Preface by.
+        lines = [
+            LigatureLine(b"(Preface)", heading=True),
+            LigatureLine(b"(Preface body.)"),
+            LigatureLine(_DEFINITIONS, heading=True, bookmark="Definitions"),
+            LigatureLine(b"(Chapter one body.)"),
+            LigatureLine(b"(Re\\001 ) 250 (nements)", heading=True, bookmark="Refinements"),
+            LigatureLine(b"(Chapter two body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        assert _block_containing(blocks, "Preface body.").section_path == ["Preface"]
+
+    def test_unlisted_ligature_heading_gets_a_clean_section_name(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        lines = [
+            LigatureLine(b"(Basics)", heading=True, bookmark="Basics"),
+            LigatureLine(b"(Basics body.)"),
+            LigatureLine(b"(Stores)", heading=True, bookmark="Stores"),
+            LigatureLine(b"(Stores body.)"),
+            LigatureLine(_DEFINITIONS, heading=True),
+            LigatureLine(b"(Glossary body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        assert _block_containing(blocks, "Glossary body.").section_path == ["Definitions"]
+
+    def test_ligature_in_a_bookmark_title_is_spelled_out(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        lines = [
+            LigatureLine(b"(Basics)", heading=True, bookmark="Basics"),
+            LigatureLine(b"(Basics body.)"),
+            LigatureLine(_DEFINITIONS, heading=True, bookmark="De\ufb01nitions"),
+            LigatureLine(b"(Definitions body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        assert _block_containing(blocks, "Definitions body.").section_path == ["Definitions"]
+
+    def test_unlisted_heading_word_cap_counts_words_not_stray_spaces(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # Seven words; each stray space would count as one more, past the eight-word cap.
+        heading = b"(The De\\001 ) 250 (nitions of Some Signi\\001 ) 250 (cant Terms Used)"
+        lines = [
+            LigatureLine(b"(Basics)", heading=True, bookmark="Basics"),
+            LigatureLine(b"(Basics body.)"),
+            LigatureLine(b"(Stores)", heading=True, bookmark="Stores"),
+            LigatureLine(b"(Stores body.)"),
+            LigatureLine(heading, heading=True),
+            LigatureLine(b"(Glossary body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        path = _block_containing(blocks, "Glossary body.").section_path
+        assert path == ["The Definitions of Some Significant Terms Used"]
