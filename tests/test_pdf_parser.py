@@ -585,6 +585,18 @@ class TestLigatures:
         blocks = self._parse(parser, tmp_path, lines)
         assert _block_containing(blocks, "Glossary body.").section_path == ["Definitions"]
 
+    def test_ligature_in_a_bookmark_title_is_spelled_out(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        lines = [
+            LigatureLine(b"(Basics)", heading=True, bookmark="Basics"),
+            LigatureLine(b"(Basics body.)"),
+            LigatureLine(_DEFINITIONS, heading=True, bookmark="De\ufb01nitions"),
+            LigatureLine(b"(Definitions body.)"),
+        ]
+        blocks = self._parse(parser, tmp_path, lines)
+        assert _block_containing(blocks, "Definitions body.").section_path == ["Definitions"]
+
     def test_unlisted_heading_word_cap_counts_words_not_stray_spaces(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:

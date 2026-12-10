@@ -143,7 +143,7 @@ class PdfParser:
         stack: list[str] = []
         for level, title, dest, action, _ in raw:
             del stack[level - 1 :]
-            stack.append(str(title).strip())
+            stack.append(expand_ligatures(str(title).strip()))
             position = self._destination_position(doc, dest, action, page_index)
             if position is not None:
                 entries.append((position, list(stack)))

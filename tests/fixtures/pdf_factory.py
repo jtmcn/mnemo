@@ -282,9 +282,9 @@ def create_ligature_pdf(output_path: Path, lines: list[LigatureLine]) -> Path:
 
     first = 7
     outline_items = [
-        b"<< /Title (%s) /Parent 6 0 R%s%s /Dest [3 0 R /XYZ 72 %d null] >>"
+        b"<< /Title %s /Parent 6 0 R%s%s /Dest [3 0 R /XYZ 72 %d null] >>"
         % (
-            title.encode(),
+            _pdf_string(title),
             b" /Prev %d 0 R" % (first + n - 1) if n else b"",
             b" /Next %d 0 R" % (first + n + 1) if n < len(entries) - 1 else b"",
             top,
@@ -308,6 +308,13 @@ def create_ligature_pdf(output_path: Path, lines: list[LigatureLine]) -> Path:
             _stream(bytes(content)),
         ],
     )
+
+
+def _pdf_string(text: str) -> bytes:
+    """A PDF text string; non-ASCII goes as UTF-16BE hex with a byte-order mark."""
+    if text.isascii():
+        return b"(%s)" % text.encode()
+    return b"<FEFF%s>" % text.encode("utf-16-be").hex().upper().encode()
 
 
 def _stream(content: bytes) -> bytes:
