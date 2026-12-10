@@ -18,7 +18,7 @@ Measured 2026-12-09 against the live library (`~/.mnemo/mnemo.db`) and `Geometry
 - The space is a real `LTChar(" ")`, 1.84–2.3pt wide, which the PDF draws overlapping the next glyph. Across pages 20–59, all 192 spaces after a ligature sat at most **0.28pt** between the ligature's `x1` and the next glyph's `x0`. A genuine word space leaves roughly one space width (~2.3pt at 10pt).
 - No word-final ligature with a real space following it occurs in that sample. Words like "sci-fi", "lo-fi", "riff" and "off" still exist in general, so the fix must keep a space that has a real gap.
 - `src/` has no ligature or NFKC normalization today. Section titles come from the PDF outline and are already clean, which is why "five features" matched only through section paths.
-- `mnemo reindex` (`book_service.reindex`) re-parses every book from its source file and carries edited metadata over (`carry_over`), so it repairs stored books once the parser is fixed. There is no single-book reindex.
+- `mnemo reindex` (`book_service.reindex`) re-parses every book from its source file and carries edited metadata over (`carry_over`), so it repairs stored books once the parser is fixed. `mnemo reindex --book 9a34cb` (PR #55) reindexes just this book.
 
 Prototype, confirmed against the current parser: a Times-Roman font with `/Differences [1 /fi /fl /ffi]` and the content `[(the \001 ) 250 (ve features, ... sci-\001 film)] TJ` parses today as `the ﬁ ve features, ... sci-ﬁ film`. The `250` kern pulls the next glyph back over the space (Times' space is 250/1000 em).
 
@@ -199,7 +199,7 @@ Stop and report if a kept space sits mid-word or a dropped one sits between word
 
 - [ ] **Step 4: Ask Joel before reindexing**
 
-`mnemo reindex` re-embeds all 17 books against the embedding quota and deletes each book's old vectors before storing it. Run it only after Joel confirms. Afterwards:
+`mnemo reindex --book 9a34cb` re-embeds the book against the embedding quota and deletes its old vectors before storing it. Run it only after Joel confirms. Afterwards:
 `sqlite3 ~/.mnemo/mnemo.db "select count(*) from chunks where book_id='9a34cb' and content glob '*['||char(64256)||'-'||char(64262)||']*'"`
 Expected: 0. Also `... and (content like '%fi ve%' or content like '%speci fi c%' or content like '%signi fi cant%')`. Expected: 0. A keyword `search_books("flying by the seat of their pants", book_id="9a34cb", mode="keyword")` should then rank seq 7 with a score well above the earlier 0.30.
 
@@ -207,4 +207,3 @@ Expected: 0. Also `... and (content like '%fi ve%' or content like '%speci fi c%
 
 - "Introduction" and "About the Companion Website" nested under "Contents", and the scrambled index letter headings. These are separate structure bugs, found in the same audit.
 - Ligature expansion for EPUB and DOCX. Their text rarely carries presentation-form ligatures. `expand_ligatures` is shared so they can adopt it later.
-- A single-book reindex command.
