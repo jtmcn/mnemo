@@ -1172,3 +1172,26 @@ class TestPdfEquations:
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
         assert not _math(blocks)
         assert blocks[-1].section_path == ["2. Clouds and Rain", "2.1 The θ Balance"]
+
+    # Crosses the page midline (x 306), as a one-column display equation does.
+    _CENTRED = [
+        Run(220, 690, "d"),
+        Run(220, 676, "dt"),
+        Run(240, 683, "\x01", font="F2"),
+        Run(300, 690, "\x04", font="F2"),
+        Run(300, 676, "\x04", font="F2"),
+        Run(306, 676, "t"),
+        Run(330, 683, "\x02", font="F2"),
+        Run(345, 683, "u"),
+        Run(370, 683, "(1.3)"),
+    ]
+
+    def test_one_column_equation_without_a_paragraph_above_stays_whole(self, parser, tmp_path):
+        page = self._CENTRED + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+
+    def test_equation_on_a_page_without_paragraphs_stays_whole(self, parser, tmp_path):
+        page = [*self._CENTRED, Run(72, 640, "A closing line."), Run(72, 626, "Another one.")]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]

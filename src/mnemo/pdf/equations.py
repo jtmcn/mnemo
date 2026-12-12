@@ -76,16 +76,20 @@ def in_span(box: LTTextBox, span: Span | None) -> bool:
 
 
 def column_of(box: LTTextBox, body: list[LTTextBox], page: LTPage) -> Span:
-    """The x-span of the latest body paragraph the box sits in, else the page half holding it.
+    """The x-span of the body column a display run starting at box sits in.
 
-    Short boxes make no column.
+    That is the latest paragraph above it holding it, else any on the page, else the
+    page half when text sits in both halves, else the whole page.
     """
-    for paragraph in reversed(body):
+    paragraphs = [b for b in page if isinstance(b, LTTextBox) and len(_lines(b)) > _MAX_LINES]
+    for paragraph in [*reversed(body), *paragraphs]:
         span = (paragraph.x0, paragraph.x1)
         if len(_lines(paragraph)) > _MAX_LINES and in_span(box, span):
             return span
     middle = (page.x0 + page.x1) / 2
-    return (page.x0, middle) if (box.x0 + box.x1) / 2 < middle else (middle, page.x1)
+    if any(p.x1 <= middle for p in paragraphs) and any(p.x0 >= middle for p in paragraphs):
+        return (page.x0, middle) if (box.x0 + box.x1) / 2 < middle else (middle, page.x1)
+    return (page.x0, page.x1)
 
 
 def render_region(boxes: list[LTTextBox]) -> str:
