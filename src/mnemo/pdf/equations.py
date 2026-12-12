@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from pdfminer.layout import LTChar, LTTextBox, LTTextLine
+from pdfminer.layout import LTChar, LTPage, LTTextBox, LTTextLine
 
 from mnemo.parsing.text import is_monospace_font
 from mnemo.pdf.glyphs import is_math_pi
@@ -14,6 +14,8 @@ _MAX_LINES = 3
 _MAX_LINE_CHARS = 40
 _FRACTION_PART_CHARS = 6
 _EQUATION_NUMBER = re.compile(r"\(\d+(\.\d+)*\)")
+_SECTION_HEADING = re.compile(r"\d+(\.\d+)+\s+[A-Z]")
+_PROSE_WORD = re.compile(r"\b[a-z][A-Za-z]{3,}\b")
 _GREEK = range(0x0370, 0x0400)
 _WHITESPACE = re.compile(r"\s+")
 
@@ -22,14 +24,15 @@ Span = tuple[float, float]
 
 
 def is_math_char(char: LTChar) -> bool:
-    """A glyph only math sets: a recovered Pi glyph, a non-ASCII math symbol, or Greek."""
+    """A glyph only math sets: a non-ASCII Pi glyph, a non-ASCII math symbol, or Greek."""
     if is_monospace_font(char.fontname):
         return False
-    text = char.get_text()
-    if is_math_pi(char.fontname) and text.strip():
-        return True
-    # ASCII = + < > also fill tables and prose, so they never count.
-    return any((ord(c) > 127 and unicodedata.category(c) == "Sm") or ord(c) in _GREEK for c in text)
+    # ASCII = + < > also fill tables and prose, so they never count, even from a Pi font.
+    pi = is_math_pi(char.fontname)
+    return any(
+        ord(c) > 127 and (pi or unicodedata.category(c) == "Sm" or ord(c) in _GREEK)
+        for c in char.get_text()
+    )
 
 
 def is_display_box(box: LTTextBox) -> bool:
@@ -37,10 +40,15 @@ def is_display_box(box: LTTextBox) -> bool:
     lines = _lines(box)
     if len(lines) > _MAX_LINES or any(len(_text(line)) > _MAX_LINE_CHARS for line in lines):
         return False
+    text = box.get_text().strip()
+    # A section heading or a phrase of words is text, whatever symbol it holds.
+    if _SECTION_HEADING.match(text) or len(_PROSE_WORD.findall(text)) >= 2:
+        return False
     return (
         _has_math(box)
+        or _has_pi(box)
         or is_fraction(box)
-        or _EQUATION_NUMBER.fullmatch(box.get_text().strip()) is not None
+        or _EQUATION_NUMBER.fullmatch(text) is not None
     )
 
 
@@ -55,8 +63,8 @@ def is_fraction(box: LTTextBox) -> bool:
 
 
 def is_math_region(boxes: list[LTTextBox]) -> bool:
-    """Whether a run of display boxes holds math, not only equation numbers."""
-    return any(_has_math(box) or is_fraction(box) for box in boxes)
+    """Whether a run of display boxes holds math; fractions and numbers alone are tables."""
+    return any(_has_math(box) for box in boxes)
 
 
 def in_span(box: LTTextBox, span: Span | None) -> bool:
@@ -67,13 +75,17 @@ def in_span(box: LTTextBox, span: Span | None) -> bool:
     return overlap >= (box.x1 - box.x0) / 2
 
 
-def column_of(box: LTTextBox, body: list[LTTextBox]) -> Span | None:
-    """The x-span of the latest body paragraph the box sits in; short boxes make no column."""
+def column_of(box: LTTextBox, body: list[LTTextBox], page: LTPage) -> Span:
+    """The x-span of the latest body paragraph the box sits in, else the page half holding it.
+
+    Short boxes make no column.
+    """
     for paragraph in reversed(body):
         span = (paragraph.x0, paragraph.x1)
         if len(_lines(paragraph)) > _MAX_LINES and in_span(box, span):
             return span
-    return None
+    middle = (page.x0 + page.x1) / 2
+    return (page.x0, middle) if (box.x0 + box.x1) / 2 < middle else (middle, page.x1)
 
 
 def render_region(boxes: list[LTTextBox]) -> str:
@@ -100,6 +112,15 @@ def _piece(box: LTTextBox) -> str:
 def _has_math(box: LTTextBox) -> bool:
     return any(
         isinstance(char, LTChar) and is_math_char(char) for line in _lines(box) for char in line
+    )
+
+
+def _has_pi(box: LTTextBox) -> bool:
+    # A Pi "=" or "+" between fragments joins a region, though it can't qualify one.
+    return any(
+        isinstance(char, LTChar) and is_math_pi(char.fontname) and char.get_text().strip()
+        for line in _lines(box)
+        for char in line
     )
 
 

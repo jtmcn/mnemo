@@ -258,7 +258,7 @@ class PdfParser:
                     )
                 )
             else:
-                # Lone equation numbers read on with the text, as before.
+                # Equation numbers and number pairs read on with the text, as before.
                 text_run.extend(_clean(box.get_text()) for box in display_run)
             display_run.clear()
 
@@ -343,7 +343,7 @@ class PdfParser:
                     if code_run:
                         _flush()
                     if not display_run:
-                        run_span = column_of(box, body)
+                        run_span = column_of(box, body, layout)
                     display_run.append(box)
                     continue
                 _settle()

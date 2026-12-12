@@ -1107,3 +1107,68 @@ class TestPdfEquations:
         ]
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
         assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)", "∂/∂y (2.4)"]
+
+    def test_two_short_ascii_rows_stay_text(self, parser, tmp_path):
+        rows = [Run(160, 690, "a = 1"), Run(160, 676, "b = 2")]
+        page = _PARA_ABOVE + rows + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "a = 1" in _block_containing(blocks, "b = 2").content
+
+    def test_contents_style_number_pair_stays_text(self, parser, tmp_path):
+        page = _PARA_ABOVE + [Run(400, 690, "48"), Run(400, 676, "51")] + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_sentence_with_a_pi_equals_stays_text(self, parser, tmp_path):
+        sentence = [
+            Run(160, 683, "Solving, we obtain x "),
+            Run(244, 683, "\x01", font="F2"),
+            Run(251, 683, " 7 m."),
+        ]
+        page = _PARA_ABOVE + sentence + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_short_prose_with_a_greek_letter_stays_text(self, parser, tmp_path):
+        sentence = [
+            Run(160, 683, "the angle "),
+            Run(200, 683, "\x03", font="F2"),
+            Run(206, 683, " grows"),
+        ]
+        page = _PARA_ABOVE + sentence + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "θ" in _block_containing(blocks, "the angle").content
+
+    def test_equations_in_opposite_columns_without_a_paragraph_above_stay_apart(
+        self, parser, tmp_path
+    ):
+        right = "right column text that runs below the equation"
+        page = [
+            Run(160, 690, "\x04", font="F2"),
+            Run(160, 676, "\x04", font="F2"),
+            Run(166, 676, "t"),
+            Run(280, 683, "(1.1)"),
+            Run(400, 690, "\x04", font="F2"),
+            Run(400, 676, "\x04", font="F2"),
+            Run(406, 676, "y"),
+            Run(520, 683, "(2.4)"),
+            *[Run(72, 640 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 640 - 14 * i, right) for i in range(4)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert sorted(b.content for b in _math(blocks)) == ["∂/∂t (1.1)", "∂/∂y (2.4)"]
+
+    def test_numbered_heading_with_a_greek_letter_stays_a_heading(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(72, 650, "2.1 The ", size=16),
+            Run(127, 650, "\x03", font="F2", size=16),
+            Run(137, 650, " Balance", size=16),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        assert not _math(blocks)
+        assert blocks[-1].section_path == ["2. Clouds and Rain", "2.1 The θ Balance"]
