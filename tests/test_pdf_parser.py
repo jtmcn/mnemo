@@ -447,7 +447,7 @@ class TestPdfPageFurniture:
         path = create_test_pdf(
             tmp_path / "book.pdf",
             items=items,
-            header="X123-Ch01.qxd  9/12/05  7:43 PM  Page {page}",
+            header="X123-Ch01.qxd  3/14/07  2:15 PM  Page {page}",
             header_font="Courier",
         )
         _, blocks = parser.parse(path)
@@ -461,7 +461,7 @@ class TestPdfPageFurniture:
         path = create_test_pdf(
             tmp_path / "book.pdf",
             items=items,
-            header="X123-Prelims.qxd  12/16/05  10:54 AM  Page {roman}",
+            header="X123-Prelims.qxd  8/02/07  11:05 AM  Page {roman}",
             header_font="Courier",
         )
         _, blocks = parser.parse(path)
@@ -625,16 +625,16 @@ class TestPdfMachineMadeBookmarks:
             ChapterOpening("1", "Clouds and Rain", "X123-Ch01"),
             Para(["Body one."]),
             PageBreak(),
-            ChapterOpening("2", "Thermodynamics", "X123-Ch02"),
+            ChapterOpening("2", "Snow and Ice", "X123-Ch02"),
             Para(["Body two."]),
         ]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
-        assert _block_containing(blocks, "Body two").section_path == ["2. Thermodynamics"]
+        assert _block_containing(blocks, "Body two").section_path == ["2. Snow and Ice"]
         # The bare chapter number is part of the opening, not a section of its own.
         assert {tuple(b.section_path) for b in blocks} == {
             ("1. Clouds and Rain",),
-            ("2. Thermodynamics",),
+            ("2. Snow and Ice",),
         }
 
     def test_front_matter_bookmark_is_cleaned_not_renamed(self, parser, tmp_path):

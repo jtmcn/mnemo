@@ -151,7 +151,7 @@ git commit -m "feat: recover Mathematical Pi symbols in PDFs from their glyph na
         items = [Para(["Body one."]), PageBreak(), Para(["Body two."]), PageBreak(), Para(["Body three."])]
         path = create_test_pdf(
             tmp_path / "book.pdf", items=items,
-            header="X123-Ch01.qxd  9/12/05  7:43 PM  Page {page}", header_font="Courier",
+            header="X123-Ch01.qxd  3/14/07  2:15 PM  Page {page}", header_font="Courier",
         )
         _, blocks = parser.parse(path)
         assert ".qxd" not in "\n".join(b.content for b in blocks)
@@ -210,11 +210,11 @@ git commit -am "fix: drop monospace page slugs whose page number changes"
 ```python
 class TestPdfMachineMadeBookmarks:
     def test_machine_made_bookmark_takes_the_printed_chapter_title(self, parser, tmp_path):
-        items = [ChapterOpening("1", "The Earth System", "X123-Ch01"), Para(["Body one."]), PageBreak(),
-                 ChapterOpening("2", "Thermodynamics", "X123-Ch02"), Para(["Body two."])]
+        items = [ChapterOpening("1", "Clouds and Rain", "X123-Ch01"), Para(["Body one."]), PageBreak(),
+                 ChapterOpening("2", "Snow and Ice", "X123-Ch02"), Para(["Body two."])]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
-        assert _block_containing(blocks, "Body one").section_path == ["1. The Earth System"]
-        assert _block_containing(blocks, "Body two").section_path == ["2. Thermodynamics"]
+        assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
+        assert _block_containing(blocks, "Body two").section_path == ["2. Snow and Ice"]
 
     def test_front_matter_bookmark_is_cleaned_not_renamed(self, parser, tmp_path):
         items = [ChapterOpening(None, "Big Book Title", "X123-Prelims", title_size=42),
@@ -285,21 +285,21 @@ git commit -am "feat: name machine-made PDF bookmarks from the printed chapter h
 ```python
 class TestPdfInferredSections:
     def _chapter(self, *body: Item) -> list[Item]:
-        return [ChapterOpening("2", "The Earth System", "X123-Ch02"), *body]
+        return [ChapterOpening("2", "Clouds and Rain", "X123-Ch02"), *body]
 
     def test_numbered_heading_sharing_a_box_starts_a_section(self, parser, tmp_path):
         items = self._chapter(Para(["Chapter intro text."]),
-            Lines([("2.1 Components of the Earth", 16), ("System", 16),
-                   ("This section introduces the cast of characters.", 11)]))
+            Lines([("2.1 Counting Raindrops on a Window", 16), ("Pane", 16),
+                   ("This part explains how the tally is kept.", 11)]))
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
-        assert _block_containing(blocks, "Chapter intro").section_path == ["2. The Earth System"]
-        assert _block_containing(blocks, "cast of characters").section_path == [
-            "2. The Earth System", "2.1 Components of the Earth System"]
+        assert _block_containing(blocks, "Chapter intro").section_path == ["2. Clouds and Rain"]
+        assert _block_containing(blocks, "tally is kept").section_path == [
+            "2. Clouds and Rain", "2.1 Counting Raindrops on a Window Pane"]
 
     def test_level_three_heading_nests_under_level_two(self, parser, tmp_path):
         ...  # 2.1 Alpha (16pt) + body, then 2.1.1 Beta (13pt) + body
         assert _block_containing(blocks, "beta body").section_path == [
-            "2. The Earth System", "2.1 Alpha", "2.1.1 Beta"]
+            "2. Clouds and Rain", "2.1 Alpha", "2.1.1 Beta"]
 
     def test_two_digit_section_number_is_a_section(self, parser, tmp_path):
         ...  # Lines([("2.10 Summary", 16), ("Summary body.", 11)])
@@ -307,11 +307,11 @@ class TestPdfInferredSections:
 
     def test_body_size_numbered_line_is_not_a_section(self, parser, tmp_path):
         ...  # Para(["2.2 Items in a list stay text."]) at 11pt
-        assert _block_containing(blocks, "Items in a list").section_path == ["2. The Earth System"]
+        assert _block_containing(blocks, "Items in a list").section_path == ["2. Clouds and Rain"]
 
     def test_heading_numbered_for_another_chapter_is_not_a_section(self, parser, tmp_path):
         ...  # Lines([("3.1 Elsewhere Entirely", 16), ("Cross body.", 11)]) inside chapter 2
-        assert _block_containing(blocks, "Cross body").section_path == ["2. The Earth System"]
+        assert _block_containing(blocks, "Cross body").section_path == ["2. Clouds and Rain"]
 
     def test_large_numbered_text_in_the_margin_is_not_a_section(self, parser, tmp_path):
         ...  # Footnote("2.3 Margin Words 7", size=16) on one page
@@ -467,7 +467,7 @@ Section lists must be identical for all three library PDFs. List every chunk who
 Run the dump on `ACCEPT_PDF`.
 Expected:
 - `(cid:` = 0 and `.qxd` = 0;
-- 60 or more sections, up from 15, with chapter names like `2. The Earth System`;
+- 60 or more sections, up from 15, with chapter names like `2. Clouds and Rain`;
 - the MATH block count reported;
 - the page-5 equation present as `d/dt = ∂/∂t + u ∂/∂x + υ ∂/∂y + w ∂/∂z (1.3)`, or with differences explained.
 

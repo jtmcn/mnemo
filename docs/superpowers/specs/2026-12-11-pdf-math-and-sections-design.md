@@ -1,11 +1,11 @@
 # PDF math symbols, equations and inferred sections
 
-**Why:** mnemo's PDF support was built and tested on technical books with a good bookmark outline and little math. A 2006 Elsevier-typeset science textbook shows four gaps that make an equation-heavy PDF hard to search:
+**Why:** mnemo's PDF support was built and tested on technical books with a good bookmark outline and little math. A typeset science textbook shows four gaps that make an equation-heavy PDF hard to search:
 
 - 551 of its 660 chunks contain `(cid:N)` placeholders, about 10,500 in all. Its math fonts, Adobe Mathematical Pi, carry no usable ToUnicode map, so pdfminer can't name `=`, `+`, `−`, `∂`, Greek letters or brackets.
 - A displayed equation comes out as a dozen scattered fragments (`d | dt (cid:4) (cid:9) | (cid:9)t …`), each its own text box.
-- Every page keeps the typesetter's slug, `P732951-Ch06.qxd  9/12/05  7:43 PM  Page 210`: 478 of them.
-- Its bookmarks are the typesetter's file names (`P732951-Ch01` … `P732951-Index`) and stop at the chapter. Results carry no readable chapter name and no section.
+- Every page keeps the typesetter's slug, `X123-Ch04.qxd  3/14/07  2:15 PM  Page 88`: 478 of them.
+- Its bookmarks are the typesetter's file names (`X123-Ch01` … `X123-Index`) and stop at the chapter. Results carry no readable chapter name and no section.
 
 The user wants better PDF and math support in general, not a fix for one book.
 
@@ -80,7 +80,7 @@ Inline math in a sentence (`density ρ`, `m−2`) stays in the text with its sym
 
 - A monospace box in the margin band becomes a furniture candidate when it is a single line and contains a digit run that changes between pages.
 - It is dropped by the existing rule: its key, with page-number tokens removed, recurs on a nearby page.
-- Page-number tokens must also cover the slug's `Page 210` form. Its date and time recur within a chapter, so they need no special case.
+- Page-number tokens must also cover the slug's `Page 88` form. Its date and time recur within a chapter, so they need no special case.
 
 Multi-line monospace boxes, and single lines with no number, are never furniture. The anti-goal test is a one-line `}` at the foot of consecutive pages, which must survive.
 
@@ -90,12 +90,12 @@ Multi-line monospace boxes, and single lines with no number, are never furniture
 - `_names(heading, bookmark)` is false.
 - The bookmark looks machine-made: no space, and it matches `[\w.-]+` with a digit or an underscore.
 
-The heading is the largest-type text among the entry's first boxes, which `_entry_headings` already finds. If a large bare number sits beside it (`2` in 48pt), the title becomes `2. The Earth System`.
+The heading is the largest-type text among the entry's first boxes, which `_entry_headings` already finds. If a large bare number sits beside it (`2` in 48pt), the title becomes `2. Clouds and Rain`.
 
 Machine-made bookmarks with no usable heading are cleaned instead:
-- Drop a shared prefix such as `P732951-`, and its extension.
+- Drop a shared prefix such as `X123-`, and its extension.
 - Expand `Ch01` to `Chapter 1` only when no heading was found.
-- Leave anything else as cleaned, for example `Prelims`, `Index` or `Abbrevations`. Never use a front-matter title-page heading (`Atmospheric Science`) as a chapter name: a heading only replaces the bookmark when the cleaned bookmark is a chapter (`Ch\d+`).
+- Leave anything else as cleaned, for example `Prelims`, `Index` or `Glossary`. Never use a front-matter title-page heading (`Big Book Title`) as a chapter name: a heading only replaces the bookmark when the cleaned bookmark is a chapter (`Ch\d+`).
 
 The rest of the naming is the builder's call, guided by these examples.
 
@@ -112,7 +112,7 @@ A whole text line becomes a section heading when:
 - it starts with `<chapter number>.<n>` and continues with a capitalised word;
 - for level 3, it starts with `<n>.<n>.<n>`, nested under the current level-2 section.
 
-Detection is per line, because a heading often shares a box with the paragraph after it. A heading that wraps onto a second line at the same size, such as `2.1 Components of the Earth` / `System`, joins into one title. The heading line leaves the paragraph and starts the new section path, `[chapter, "2.1 Components of the Earth System"]`.
+Detection is per line, because a heading often shares a box with the paragraph after it. A heading that wraps onto a second line at the same size, such as `2.1 Counting Raindrops on a Window` / `Pane`, joins into one title. The heading line leaves the paragraph and starts the new section path, `[chapter, "2.1 Counting Raindrops on a Window Pane"]`.
 
 A chapter whose number isn't known (no heading number, no `ChNN` bookmark) gets no inferred sections.
 
