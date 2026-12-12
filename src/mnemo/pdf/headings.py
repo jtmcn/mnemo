@@ -21,13 +21,14 @@ def is_machine_made(title: str) -> bool:
 
 
 def shared_prefix(titles: list[str]) -> str:
-    """The prefix, up to a "-" or "_", that two or more machine-made titles share."""
+    """The job-code prefix, up to a "-" or "_", that two or more machine-made titles share."""
     machine = [t for t in titles if is_machine_made(t)]
     if len(machine) < 2:
         return ""
     common = os.path.commonprefix(machine)
-    cut = max(common.rfind("-"), common.rfind("_"))
-    return common[: cut + 1]
+    prefix = common[: max(common.rfind("-"), common.rfind("_")) + 1]
+    # A letters-only prefix ("Lab-") belongs to the title; a job code carries a digit.
+    return prefix if any(c.isdigit() for c in prefix) else ""
 
 
 def bookmark_chapter(title: str) -> str | None:

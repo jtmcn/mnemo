@@ -56,13 +56,15 @@ class Footnote:
 @dataclass
 class ChapterOpening:
     """A chapter title at x=72 with its bare number at x=500 on the same band, bookmarked
-    under bookmark. An empty title draws nothing, leaving only the bookmark."""
+    under bookmark. An empty title draws nothing, leaving only the bookmark. marker is a
+    small superscript after the title, like a footnote mark."""
 
     number: str | None
     title: str
     bookmark: str
     title_size: float = 32
     number_size: float = 48
+    marker: str = ""
 
 
 class PageBreak:
@@ -150,6 +152,10 @@ def create_test_pdf(
             if item.title:
                 canvas.setFont("Times-Bold", item.title_size)
                 canvas.drawString(72, y, item.title)
+                if item.marker:
+                    width = canvas.stringWidth(item.title, "Times-Bold", item.title_size)
+                    canvas.setFont("Times-Roman", item.title_size * 0.4)
+                    canvas.drawString(72 + width, y + item.title_size * 0.4, item.marker)
             if item.number:
                 canvas.setFont("Times-Bold", item.number_size)
                 canvas.drawString(500, y, item.number)

@@ -57,6 +57,8 @@ _LINE_MARGIN = 0.8
 _SECTION_SIZE_RATIO = 0.75
 # An entry's heading is the largest of its first few boxes (a "CHAPTER 2" label sits above it).
 _HEADING_BOXES = 3
+# A heading's glyphs this much smaller than its title are a footnote marker.
+_MARKER_SIZE_RATIO = 0.75
 _CHAPTER_PREFIX = re.compile(r"^(?:chapter|part)\s+\w+\s*[.:\-\u2013\u2014]?\s*")
 
 # (page index, negated y) so that ascending order is reading order.
@@ -328,8 +330,8 @@ class PdfParser:
     ) -> dict[int, tuple[str | None, str | None]]:
         """(bare chapter number, title) printed under each listed top-level entry."""
         read: dict[int, list[tuple[float, str]]] = {i: [] for i in entries}
-        for i, size, text in self._opening_boxes(interpreter, device, pages, outline, entries):
-            read[i].append((size, text))
+        for i, size, box in self._opening_boxes(interpreter, device, pages, outline, entries):
+            read[i].append((size, _text_at_size(box, size)))
         printed: dict[int, tuple[str | None, str | None]] = {}
         for i, boxes in read.items():
             numbers = [box for box in boxes if _DIGITS.fullmatch(box[1])]
@@ -352,7 +354,8 @@ class PdfParser:
         """(font size, text) of the heading box under each top-level outline entry."""
         top = {i for i, (_, path) in enumerate(outline) if len(path) == 1}
         heads: dict[int, tuple[float, str]] = {}
-        for i, size, text in self._opening_boxes(interpreter, device, pages, outline, top):
+        for i, size, box in self._opening_boxes(interpreter, device, pages, outline, top):
+            text = box.get_text().strip()
             # A renamed entry's heading is its printed title, not the bare number beside it.
             if i in renamed and _DIGITS.fullmatch(text):
                 continue
@@ -367,8 +370,8 @@ class PdfParser:
         pages: list[PDFPage],
         outline: list[tuple[_Position, list[str]]],
         entries: set[int],
-    ) -> Iterator[tuple[int, float, str]]:
-        """(entry, font size, text) of the first few non-margin boxes under each listed entry."""
+    ) -> Iterator[tuple[int, float, LTTextBox]]:
+        """(entry, font size, box) of the first few non-margin boxes under each listed entry."""
         starts = [position for position, _ in outline]
         seen: dict[int, int] = {}
         for page_number in sorted({outline[i][0][0] for i in entries}):
@@ -383,7 +386,7 @@ class PdfParser:
                 if i in entries and seen.get(i, 0) < _HEADING_BOXES:
                     seen[i] = seen.get(i, 0) + 1
                     size = max((char.size for char in chars), default=0.0)
-                    yield i, size, box.get_text().strip()
+                    yield i, size, box
 
     def _upright_layout(
         self, interpreter: PDFPageInterpreter, device: GlyphAwareAggregator, page: PDFPage
@@ -422,6 +425,17 @@ def _visible_chars(box: LTTextBox) -> list[LTChar]:
         for char in line
         if isinstance(char, LTChar) and not char.get_text().isspace()
     ]
+
+
+def _text_at_size(box: LTTextBox, size: float) -> str:
+    """The box's text without glyphs set well below size, such as a footnote marker."""
+    return "".join(
+        item.get_text()
+        for line in box
+        if isinstance(line, LTTextLine)
+        for item in line
+        if not (isinstance(item, LTChar) and item.size < _MARKER_SIZE_RATIO * size)
+    ).strip()
 
 
 def _is_unlisted_heading(box: LTTextBox, size: float, chapter_size: float) -> bool:

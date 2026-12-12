@@ -652,6 +652,26 @@ class TestPdfMachineMadeBookmarks:
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Fourth line").section_path == ["Chapter 3"]
 
+    def test_numbered_titles_without_a_job_code_keep_their_names(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Lab-01"),
+            Para(["Lab one text."]),
+            PageBreak(),
+            Heading("Lab-02"),
+            Para(["Lab two text."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Lab one").section_path == ["Lab-01"]
+        assert _block_containing(blocks, "Lab two").section_path == ["Lab-02"]
+
+    def test_footnote_marker_is_dropped_from_the_printed_title(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Clouds and Rain", "X123-Ch01", marker="1"),
+            Para(["Body one."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
+
     def test_lone_machine_made_bookmark_keeps_its_name(self, parser, tmp_path):
         items: list[Item] = [ChapterOpening(None, "Whatever", "X123-Index"), Para(["Index text."])]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
@@ -682,6 +702,8 @@ class TestBookmarkNames:
         assert shared_prefix(["X123-Ch01", "X123-Ch02", "X123-Index"]) == "X123-"
         assert shared_prefix(["X123-Ch01"]) == ""
         assert shared_prefix(["X123-Ch01", "Preface"]) == ""
+        # A letters-only prefix is part of an ordinary title, not a job code.
+        assert shared_prefix(["Lab-01", "Lab-02"]) == ""
 
     def test_clean_bookmark(self):
         assert clean_bookmark("X123-Ch06.qxd", "X123-") == "Chapter 6"
