@@ -479,6 +479,35 @@ class TestPdfPageFurniture:
             sum(b.content == "return 0;" for b in blocks if b.content_type == ContentType.CODE) == 2
         )
 
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [("case 1:", "case 2:"), ("int i = 0;", "int x = 0;"), ("x[1] = y;", "x[2] = y;")],
+    )
+    def test_monospace_lines_differing_by_a_number_on_two_pages_are_kept(
+        self, parser: PdfParser, tmp_path: Path, first: str, second: str
+    ) -> None:
+        # A slug recurs on most pages; two code lines alike at the foot of two pages are code.
+        items: list[Item] = [Para(["Body one."]), Footnote(first, font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote(second, font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert first in text
+        assert second in text
+
+    def test_proportional_margin_line_never_matches_a_monospace_key(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("Step 1 of the proof.")]
+        items += [
+            PageBreak(),
+            Para(["Body two."]),
+            Footnote("Step 2 of the proof.", font="Courier"),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert "Step 1 of the proof." in text
+        assert "Step 2 of the proof." in text
+
     def test_margin_text_repeated_far_apart_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:

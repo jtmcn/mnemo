@@ -67,6 +67,10 @@ _LETTERED = re.compile(r"[a-z]\.\s")
 # pages only also keeps memory flat: a page is emitted once its neighbours are laid out.
 _MARGIN_FRACTION = 0.1
 _FURNITURE_WINDOW = 3
+# A slug recurs on most pages; code lines alike at the foot of two pages are code.
+_MONO_RECURRENCE = 2
+# Keys hold no whitespace, so this prefix keeps monospace keys apart from all others.
+_MONO_KEY = "mono "
 
 # pdfminer's default 0.5 splits books set at ~1.6x leading into one box per line;
 # paragraph and heading gaps stay well above 0.8.
@@ -691,15 +695,16 @@ def _furniture_key(box: LTTextBox) -> str | None:
     """Box text without page numbers or spacing, so "Contents • iv" matches "Contents • v".
 
     A bare page number keys as ""; number-only text such as a table row keys as None.
-    A monospace box keys only as a single line with a digit (a typesetter's page slug);
-    other code keys as None.
+    A monospace box keys, under its own prefix, only as a single line with a digit (a
+    typesetter's page slug); other code keys as None.
     """
     if _is_monospace(_visible_chars(box)):
         text = box.get_text()
         lines = [line for line in box if isinstance(line, LTTextLine)]
         if len(lines) != 1 or not any(c.isdigit() for c in text):
             return None
-        return _WHITESPACE.sub("", _PAGE_NUMBER_TOKEN.sub("", text)).lower() or None
+        key = _WHITESPACE.sub("", _PAGE_NUMBER_TOKEN.sub("", text)).lower()
+        return _MONO_KEY + key if key else None
     text = box.get_text()
     if _PAGE_NUMBER.fullmatch(_WHITESPACE.sub("", text)):
         return ""
@@ -721,9 +726,11 @@ def _is_furniture(box: LTTextBox, others: list[dict[str, str]]) -> bool:
     key = _furniture_key(box)
     if key is None:
         return False
-    # A monospace key also needs a changing number: identical text is code, not a stamp.
-    mono = _is_monospace(_visible_chars(box))
-    return any(key in keys and not (mono and keys[key] == box.get_text()) for keys in others)
+    if not key.startswith(_MONO_KEY):
+        return any(key in keys for keys in others)
+    # A slug's number changes: identical text is code, not a stamp.
+    text = box.get_text()
+    return sum(key in keys and keys[key] != text for keys in others) >= _MONO_RECURRENCE
 
 
 def _listing_text(lines: list[LTTextLine]) -> str:
