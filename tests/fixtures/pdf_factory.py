@@ -53,11 +53,23 @@ class Footnote:
     font: str = "Times-Roman"
 
 
+@dataclass
+class ChapterOpening:
+    """A chapter title at x=72 with its bare number at x=500 on the same band, bookmarked
+    under bookmark. An empty title draws nothing, leaving only the bookmark."""
+
+    number: str | None
+    title: str
+    bookmark: str
+    title_size: float = 32
+    number_size: float = 48
+
+
 class PageBreak:
     pass
 
 
-Item = Heading | Para | Code | Stamp | Footnote | PageBreak
+Item = Heading | ChapterOpening | Para | Code | Stamp | Footnote | PageBreak
 
 # Enough body text (200+ characters) for parse_book to fingerprint the content.
 DEFAULT_ITEMS: list[Item] = [
@@ -132,6 +144,20 @@ def create_test_pdf(
                 canvas.bookmarkPage(key, fit="XYZ", top=y + item.size)
                 canvas.addOutlineEntry(item.outline_text or item.text, key, level=item.level - 1)
             y -= item.size + 10
+        elif isinstance(item, ChapterOpening):
+            size = max(item.title_size, item.number_size if item.number else 0)
+            y -= size - 4
+            if item.title:
+                canvas.setFont("Times-Bold", item.title_size)
+                canvas.drawString(72, y, item.title)
+            if item.number:
+                canvas.setFont("Times-Bold", item.number_size)
+                canvas.drawString(500, y, item.number)
+            if outline:
+                key = f"h{n}"
+                canvas.bookmarkPage(key, fit="XYZ", top=y + size)
+                canvas.addOutlineEntry(item.bookmark, key, level=0)
+            y -= size + 10
         elif isinstance(item, Code):
             canvas.setFont("Courier", 10)
             for line in item.lines:

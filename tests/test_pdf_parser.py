@@ -12,7 +12,16 @@ from mnemo.parsing import parse_book
 from mnemo.parsing.models import ContentBlock
 from mnemo.pdf import PdfParser
 from mnemo.pdf.glyphs import MATH_PI_GLYPHS
+from mnemo.pdf.headings import (
+    bookmark_chapter,
+    chapter_number,
+    clean_bookmark,
+    display_title,
+    is_machine_made,
+    shared_prefix,
+)
 from tests.fixtures.pdf_factory import (
+    ChapterOpening,
     Code,
     Footnote,
     Heading,
@@ -589,3 +598,110 @@ class TestPdfMathGlyphs:
         assert MATH_PI_GLYPHS["H11005"] == "="
         assert MATH_PI_GLYPHS["H9271"] == "υ"
         assert MATH_PI_GLYPHS["H11088"] == "⩽"
+
+
+class TestPdfMachineMadeBookmarks:
+    def test_machine_made_bookmark_takes_the_printed_chapter_title(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Clouds and Rain", "X123-Ch01"),
+            Para(["Body one."]),
+            PageBreak(),
+            ChapterOpening("2", "Thermodynamics", "X123-Ch02"),
+            Para(["Body two."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
+        assert _block_containing(blocks, "Body two").section_path == ["2. Thermodynamics"]
+        # The bare chapter number is part of the opening, not a section of its own.
+        assert {tuple(b.section_path) for b in blocks} == {
+            ("1. Clouds and Rain",),
+            ("2. Thermodynamics",),
+        }
+
+    def test_front_matter_bookmark_is_cleaned_not_renamed(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening(None, "Big Book Title", "X123-Prelims", title_size=42),
+            Para(["Front text."]),
+            PageBreak(),
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Front text").section_path == ["Prelims"]
+        assert _block_containing(blocks, "Body one").section_path == ["1. Basics"]
+
+    def test_chapter_bookmark_without_a_heading_becomes_chapter_n(self, parser, tmp_path):
+        # Two bookmarks so a shared prefix exists; the second page has body text only.
+        items: list[Item] = [
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+            PageBreak(),
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(["Body three."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body three").section_path == ["Chapter 3"]
+
+    def test_paragraph_above_a_smaller_caption_is_not_a_title(self, parser, tmp_path):
+        lines = ["First line of body.", "Second line.", "Third line.", "Fourth line."]
+        items: list[Item] = [
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(lines),
+            Heading("A small caption", bookmark=False, size=8),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Fourth line").section_path == ["Chapter 3"]
+
+    def test_lone_machine_made_bookmark_keeps_its_name(self, parser, tmp_path):
+        items: list[Item] = [ChapterOpening(None, "Whatever", "X123-Index"), Para(["Index text."])]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Index text").section_path == ["X123-Index"]
+
+    def test_child_bookmarks_follow_the_renamed_chapter(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+            Heading("1.1 Terms", level=2),
+            Para(["Terms text."]),
+            PageBreak(),
+            ChapterOpening("2", "Storage", "X123-Ch02"),
+            Para(["Body two."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Terms text").section_path == ["1. Basics", "1.1 Terms"]
+
+
+class TestBookmarkNames:
+    def test_is_machine_made(self):
+        assert is_machine_made("X123-Ch01")
+        assert is_machine_made("x123_prelims")
+        assert not is_machine_made("Chapter 1: Basics")
+        assert not is_machine_made("Prelims")
+
+    def test_shared_prefix(self):
+        assert shared_prefix(["X123-Ch01", "X123-Ch02", "X123-Index"]) == "X123-"
+        assert shared_prefix(["X123-Ch01"]) == ""
+        assert shared_prefix(["X123-Ch01", "Preface"]) == ""
+
+    def test_clean_bookmark(self):
+        assert clean_bookmark("X123-Ch06.qxd", "X123-") == "Chapter 6"
+        assert clean_bookmark("X123-Prelims", "X123-") == "Prelims"
+        assert clean_bookmark("X123-Index.qxd", "X123-") == "Index"
+        assert clean_bookmark("X123-Index", "") == "X123-Index"
+
+    def test_bookmark_chapter(self):
+        assert bookmark_chapter("X123-Ch02") == "2"
+        assert bookmark_chapter("X123_chapter10.pdf") == "10"
+        assert bookmark_chapter("X123-Index") is None
+
+    def test_display_title(self):
+        assert display_title("X123-Ch02", "X123-", None, "Storage") == "2. Storage"
+        assert display_title("X123-Ch02", "X123-", "7", "Storage") == "7. Storage"
+        assert display_title("X123-Ch02", "X123-", None, None) == "Chapter 2"
+        assert display_title("X123-Prelims", "X123-", None, "Big Book Title") == "Prelims"
+
+    def test_chapter_number(self):
+        assert chapter_number("Chapter 3: Storage", None) == "3"
+        assert chapter_number("4. Storage", None) == "4"
+        assert chapter_number("Storage", "5") == "5"
+        assert chapter_number("Basics", None) is None

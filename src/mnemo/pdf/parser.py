@@ -9,6 +9,7 @@ import re
 import statistics
 from bisect import bisect_right
 from collections import deque
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from mnemo.models import Book, ContentType, is_boilerplate_section
 from mnemo.parsing.models import ContentBlock
 from mnemo.parsing.text import is_monospace_font, split_authors
 from mnemo.pdf.glyphs import GlyphAwareAggregator, GlyphNameResourceManager
+from mnemo.pdf.headings import display_title, is_machine_made, shared_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +188,15 @@ class PdfParser:
         resources = GlyphNameResourceManager()
         device = GlyphAwareAggregator(resources, laparams=LAParams(line_margin=_LINE_MARGIN))
         interpreter = PDFPageInterpreter(resources, device)
+        machine = {
+            i for i, (_, path) in enumerate(outline) if len(path) == 1 and is_machine_made(path[0])
+        }
+        renamed: set[int] = set()
+        if machine:
+            titled = self._rename_machine_made(interpreter, device, pages, outline, machine)
+            # Bookmarks such as "1" stay as they are and keep today's heading sizing.
+            renamed = {i for i in machine if titled[i][1] != outline[i][1]}
+            outline = titled
 
         blocks: list[ContentBlock] = []
         text_run: list[str] = []
@@ -210,7 +221,7 @@ class PdfParser:
 
         margin_keys: list[dict[str, str]] = []
         pending: deque[tuple[int, LTPage]] = deque()
-        heads = self._entry_headings(interpreter, device, pages, outline)
+        heads = self._entry_headings(interpreter, device, pages, outline, renamed)
         chapter_size = _chapter_size(
             [size for i, (size, text) in heads.items() if _names(text, outline[i][1][0])]
         )
@@ -288,18 +299,79 @@ class PdfParser:
         _flush()
         return blocks
 
+    def _rename_machine_made(
+        self,
+        interpreter: PDFPageInterpreter,
+        device: GlyphAwareAggregator,
+        pages: list[PDFPage],
+        outline: list[tuple[_Position, list[str]]],
+        machine: set[int],
+    ) -> list[tuple[_Position, list[str]]]:
+        """The outline with machine-made top-level titles named from their printed headings."""
+        prefix = shared_prefix([outline[i][1][0] for i in machine])
+        printed = self._printed_titles(interpreter, device, pages, outline, machine)
+        renamed = {i: display_title(outline[i][1][0], prefix, *printed[i]) for i in machine}
+        # Outline order is by position, so children find their chapter by its old title.
+        by_title = {outline[i][1][0]: name for i, name in renamed.items()}
+        return [
+            (position, [renamed.get(i) or by_title.get(path[0], path[0]), *path[1:]])
+            for i, (position, path) in enumerate(outline)
+        ]
+
+    def _printed_titles(
+        self,
+        interpreter: PDFPageInterpreter,
+        device: GlyphAwareAggregator,
+        pages: list[PDFPage],
+        outline: list[tuple[_Position, list[str]]],
+        entries: set[int],
+    ) -> dict[int, tuple[str | None, str | None]]:
+        """(bare chapter number, title) printed under each listed top-level entry."""
+        read: dict[int, list[tuple[float, str]]] = {i: [] for i in entries}
+        for i, size, text in self._opening_boxes(interpreter, device, pages, outline, entries):
+            read[i].append((size, text))
+        printed: dict[int, tuple[str | None, str | None]] = {}
+        for i, boxes in read.items():
+            numbers = [box for box in boxes if _DIGITS.fullmatch(box[1])]
+            words = [box for box in boxes if not _DIGITS.fullmatch(box[1])]
+            number = max(numbers, key=lambda box: box[0])[1] if numbers else None
+            size, text = max(words, key=lambda box: box[0], default=(0.0, ""))
+            # A title is short and set above the text after it; body text alone has none.
+            heading = text.count("\n") < 3 and any(s < size - 0.5 for s, _ in words)
+            printed[i] = (number, _WHITESPACE.sub(" ", text) if heading else None)
+        return printed
+
     def _entry_headings(
         self,
         interpreter: PDFPageInterpreter,
         device: GlyphAwareAggregator,
         pages: list[PDFPage],
         outline: list[tuple[_Position, list[str]]],
+        renamed: set[int],
     ) -> dict[int, tuple[float, str]]:
         """(font size, text) of the heading box under each top-level outline entry."""
-        starts = [position for position, _ in outline]
+        top = {i for i, (_, path) in enumerate(outline) if len(path) == 1}
         heads: dict[int, tuple[float, str]] = {}
+        for i, size, text in self._opening_boxes(interpreter, device, pages, outline, top):
+            # A renamed entry's heading is its printed title, not the bare number beside it.
+            if i in renamed and _DIGITS.fullmatch(text):
+                continue
+            if size > heads.get(i, (0.0, ""))[0]:
+                heads[i] = (size, text)
+        return heads
+
+    def _opening_boxes(
+        self,
+        interpreter: PDFPageInterpreter,
+        device: GlyphAwareAggregator,
+        pages: list[PDFPage],
+        outline: list[tuple[_Position, list[str]]],
+        entries: set[int],
+    ) -> Iterator[tuple[int, float, str]]:
+        """(entry, font size, text) of the first few non-margin boxes under each listed entry."""
+        starts = [position for position, _ in outline]
         seen: dict[int, int] = {}
-        for page_number in sorted({pos[0] for pos, path in outline if len(path) == 1}):
+        for page_number in sorted({outline[i][0][0] for i in entries}):
             layout = self._upright_layout(interpreter, device, pages[page_number])
             for box in layout:
                 if not isinstance(box, LTTextBox) or not box.get_text().strip():
@@ -308,12 +380,10 @@ class PdfParser:
                 if _in_margin(box, layout) or 2 * sum(not c.upright for c in chars) > len(chars):
                     continue
                 i = bisect_right(starts, (page_number, -(box.y0 + box.y1) / 2)) - 1
-                if i >= 0 and len(outline[i][1]) == 1 and seen.get(i, 0) < _HEADING_BOXES:
+                if i in entries and seen.get(i, 0) < _HEADING_BOXES:
                     seen[i] = seen.get(i, 0) + 1
                     size = max((char.size for char in chars), default=0.0)
-                    if size > heads.get(i, (0.0, ""))[0]:
-                        heads[i] = (size, box.get_text().strip())
-        return heads
+                    yield i, size, box.get_text().strip()
 
     def _upright_layout(
         self, interpreter: PDFPageInterpreter, device: GlyphAwareAggregator, page: PDFPage
