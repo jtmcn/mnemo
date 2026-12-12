@@ -45,9 +45,11 @@ def test_subtraction():
   blocks never split across chunks, so a listing arrives whole.
 - **PDF** — born-digital PDFs, sectioned by their bookmark outline, with
   monospace blocks kept whole as code and running headers, footers and
-  watermarks dropped. Mathematical Pi symbols are recovered and displayed
-  equations are kept whole as math. No OCR: a scan without a text layer is
-  rejected, and tables inside a PDF are indexed as plain text.
+  watermarks dropped. Symbols from Mathematical Pi fonts are recovered; other
+  fonts keep the extractor's `(cid:N)` placeholders. Displayed equations stay
+  together as math blocks, with fractions and superscripts flattened to one
+  line. No OCR: a scan without a text layer is rejected, and tables inside a
+  PDF are indexed as plain text.
 - **Hybrid retrieval** — SQLite FTS5 keyword search and ChromaDB vectors merged
   with reciprocal rank fusion; force one side with `mode="keyword"` or
   `mode="semantic"`.
@@ -151,11 +153,14 @@ rm -rf ~/.mnemo/chroma && mnemo reindex
   Pipeline`, not `8.4 Two-Step Pipeline`). PDF front and back matter the
   outline leaves out (a foreword, a glossary) gets its own section, and a
   top-level PDF bookmark printed as a section heading nests under the chapter
-  heading before it. Machine-made PDF bookmarks take the printed chapter
-  title, and chapters without section bookmarks gain sections from numbered
-  headings. Run `mnemo reindex` to rebuild existing books. Results from
-  several books no longer strictly alternate by book: another book's best
+  heading before it. Run `mnemo reindex` to rebuild existing books. Results
+  from several books no longer strictly alternate by book: another book's best
   match moves up only when it scores close to the result it passes.
+- **5.6.0** changes PDF parsing: symbols from Mathematical Pi fonts are
+  recovered, displayed equations become math blocks, machine-made bookmarks
+  take the printed chapter title, and chapters without section bookmarks gain
+  sections from numbered headings. Existing PDFs pick these up only after
+  `mnemo reindex`.
 
 ## CLI
 
