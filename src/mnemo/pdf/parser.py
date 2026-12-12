@@ -71,6 +71,8 @@ _FURNITURE_WINDOW = 3
 _MONO_RECURRENCE = 2
 # Keys hold no whitespace, so this prefix keeps monospace keys apart from all others.
 _MONO_KEY = "mono "
+# A slug ending "Page 41" can sit in a 2-page typesetter file, so one other page is enough.
+_SLUG_TAIL = re.compile(r"\bPage\s+(?:\d+|[ivx]+)\s*$", re.IGNORECASE)
 
 # pdfminer's default 0.5 splits books set at ~1.6x leading into one box per line;
 # paragraph and heading gaps stay well above 0.8.
@@ -730,7 +732,8 @@ def _is_furniture(box: LTTextBox, others: list[dict[str, str]]) -> bool:
         return any(key in keys for keys in others)
     # A slug's number changes: identical text is code, not a stamp.
     text = box.get_text()
-    return sum(key in keys and keys[key] != text for keys in others) >= _MONO_RECURRENCE
+    needed = 1 if _SLUG_TAIL.search(text) else _MONO_RECURRENCE
+    return sum(key in keys and keys[key] != text for keys in others) >= needed
 
 
 def _listing_text(lines: list[LTTextLine]) -> str:

@@ -519,6 +519,32 @@ class TestPdfPageFurniture:
         code = [b for b in blocks if b.content_type == ContentType.CODE]
         assert sum(b.content == "return 0;" for b in code) == 3
 
+    def test_monospace_slug_on_two_pages_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # A short typesetter file: its "Page N" slug recurs on just one other page.
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Ch07.qxd  1/2/99  3:04 PM  Page {page}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        text = "\n".join(b.content for b in blocks)
+        assert ".qxd" not in text
+        assert "Body two." in text
+
+    def test_monospace_lines_ending_in_a_bare_number_on_two_pages_are_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("return 1", font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote("return 2", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert "return 1" in text
+        assert "return 2" in text
+
     def test_margin_text_repeated_far_apart_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:
