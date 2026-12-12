@@ -508,6 +508,17 @@ class TestPdfPageFurniture:
         assert "Step 1 of the proof." in text
         assert "Step 2 of the proof." in text
 
+    def test_identical_monospace_line_on_three_pages_is_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # Enough pages to recur as a slug would, but a slug's number changes.
+        items: list[Item] = [Para(["Body one."]), Footnote("return 0;", font="Courier")]
+        for n in ("two", "three"):
+            items += [PageBreak(), Para([f"Body {n}."]), Footnote("return 0;", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        code = [b for b in blocks if b.content_type == ContentType.CODE]
+        assert sum(b.content == "return 0;" for b in code) == 3
+
     def test_margin_text_repeated_far_apart_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:
