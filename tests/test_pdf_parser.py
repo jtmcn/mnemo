@@ -1039,12 +1039,13 @@ class TestPdfEquations:
             Run(175, 683, "="),
             Run(190, 690, "\xb6", font="F5"),
             Run(190, 676, "\xb6", font="F5"),
-            Run(196, 676, "t"),
+            Run(195, 676, "t"),
             Run(205, 683, "+ u"),
+            Run(320, 683, "(1.3)"),
         ]
         page = _PARA_ABOVE + equation + _PARA_BELOW
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
-        assert any("∂" in b.content for b in _math(blocks))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
 
     def test_symbol_glyph_alone_makes_a_short_line_math(self, parser, tmp_path):
         equation = [Run(160, 683, "\xb6", font="F5"), Run(165, 683, "u = 0")]
@@ -1085,7 +1086,7 @@ class TestPdfEquations:
             *[Run(357, 720 - 14 * i, right) for i in range(6)],
         ]
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
-        assert "right column" in _block_containing(blocks, "right column").content
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
         assert _block_containing(blocks, "right column").content_type == ContentType.TEXT
         assert not any("right" in b.content for b in _math(blocks))
 
@@ -1195,3 +1196,16 @@ class TestPdfEquations:
         page = [*self._CENTRED, Run(72, 640, "A closing line."), Run(72, 626, "Another one.")]
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
         assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+
+    def test_number_column_with_minus_signs_stays_text(self, parser, tmp_path):
+        column = [
+            Run(160, 690, "\x06", font="F2"),
+            Run(166, 690, "1.2"),
+            Run(166, 676, "3.4"),
+            Run(160, 662, "\x06", font="F2"),
+            Run(166, 662, "5.6"),
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "−5.6" in _block_containing(blocks, "3.4").content

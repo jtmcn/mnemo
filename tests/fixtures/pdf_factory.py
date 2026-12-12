@@ -310,7 +310,10 @@ def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
     encoding = b" /Encoding << /Differences [%s] >>" % differences if differences else b""
     widths = b" /FirstChar 1 /LastChar 7 /Widths [" + b" ".join([b"600"] * 7) + b"]"
     # pdfminer names each glyph's font from its descriptor, as an embedded font has one.
-    descriptor = b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4 >>" % base_font
+    descriptor = (
+        b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4"
+        b" /FontBBox [0 0 1000 1000] >>" % base_font
+    )
     return (
         b"<< /Type /Font /Subtype /Type1 /BaseFont /"
         + base_font

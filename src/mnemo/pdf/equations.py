@@ -16,6 +16,9 @@ _FRACTION_PART_CHARS = 6
 _EQUATION_NUMBER = re.compile(r"\(\d+(\.\d+)*\)")
 _SECTION_HEADING = re.compile(r"\d+(\.\d+)+\s+[A-Z]")
 _PROSE_WORD = re.compile(r"\b[a-z][A-Za-z]{3,}\b")
+# ASCII operators, digits, brackets and one- or two-letter variables ("=", "+ u", "dt").
+_ASCII_FRAGMENT = re.compile(r"(?:[\s\d=+\-*/<>()\[\]{}.,]|\b[A-Za-z]{1,2}\b)+")
+_NUMBER_SIGNS = "−±"
 _GREEK = range(0x0370, 0x0400)
 _WHITESPACE = re.compile(r"\s+")
 
@@ -47,6 +50,7 @@ def is_display_box(box: LTTextBox) -> bool:
     return (
         _has_math(box)
         or _has_pi(box)
+        or _ASCII_FRAGMENT.fullmatch(text) is not None
         or is_fraction(box)
         or _EQUATION_NUMBER.fullmatch(text) is not None
     )
@@ -64,7 +68,14 @@ def is_fraction(box: LTTextBox) -> bool:
 
 def is_math_region(boxes: list[LTTextBox]) -> bool:
     """Whether a run of display boxes holds math; fractions and numbers alone are tables."""
-    return any(_has_math(box) for box in boxes)
+    if not any(_has_math(box) for box in boxes):
+        return False
+    # Signed numbers with nothing else are a table column.
+    return not all(
+        c in _NUMBER_SIGNS or c.isdigit() or c.isspace() or unicodedata.category(c)[0] == "P"
+        for box in boxes
+        for c in box.get_text()
+    )
 
 
 def in_span(box: LTTextBox, span: Span | None) -> bool:
