@@ -1209,3 +1209,53 @@ class TestPdfEquations:
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
         assert not _math(blocks)
         assert "−5.6" in _block_containing(blocks, "3.4").content
+
+    def test_truth_table_with_a_logic_header_stays_text(self, parser, tmp_path):
+        header = [
+            Run(160, 700, "A"),
+            Run(220, 700, "B"),
+            Run(280, 700, "A "),
+            Run(290, 700, "\xd9", font="F5"),
+            Run(297, 700, " B"),
+        ]
+        cells = [
+            Run(160 + 60 * col, 676 - 24 * row, value)
+            for row, values in enumerate(["TTT", "TFF", "FFF"])
+            for col, value in enumerate(values)
+        ]
+        below = [Run(72, 600 - 14 * i, f"Below {_PARA_LINE}") for i in range(4)]
+        page = _PARA_ABOVE + header + cells + below
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_bounded_percentage_column_stays_text(self, parser, tmp_path):
+        column = [
+            run
+            for i, (low, high) in enumerate([("5", "25%"), ("25", "50%"), ("50", "87%")])
+            for run in [
+                Run(160, 690 - 14 * i, f">{low} to "),
+                Run(190, 690 - 14 * i, "\xa3", font="F5"),
+                Run(196, 690 - 14 * i, high),
+            ]
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_micro_unit_in_a_table_header_is_not_math(self, parser, tmp_path):
+        header = [
+            Run(160, 683, "SIZE ("),
+            Run(187, 683, "\x08", font="F2"),
+            Run(193, 683, "m) 0.1 "),
+            Run(223, 683, "\x08", font="F2"),
+            Run(229, 683, "m to 1"),
+        ]
+        page = _PARA_ABOVE + header + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "μm" in _block_containing(blocks, "SIZE").content
+
+    def test_lone_symbol_box_stays_text(self, parser, tmp_path):
+        page = _PARA_ABOVE + [Run(160, 683, "Vg "), Run(175, 683, "\x03", font="F2")] + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)

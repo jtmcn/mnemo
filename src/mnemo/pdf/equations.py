@@ -18,7 +18,15 @@ _SECTION_HEADING = re.compile(r"\d+(\.\d+)+\s+[A-Z]")
 _PROSE_WORD = re.compile(r"\b[a-z][A-Za-z]{3,}\b")
 # ASCII operators, digits, brackets and one- or two-letter variables ("=", "+ u", "dt").
 _ASCII_FRAGMENT = re.compile(r"(?:[\s\d=+\-*/<>()\[\]{}.,]|\b[A-Za-z]{1,2}\b)+")
-_NUMBER_SIGNS = "−±"
+# The only math a number column holds: bounds and signs ("> 5 to ≤ 25%", "−1.2").
+_NUMBER_COLUMN_MATH = "<>≤≥±−"
+_TO = re.compile(r"\bto\b")
+_OPERATORS = "=+-<>*/"
+# A micro sign before a unit letter is a unit ("μm"), not a variable.
+_MICRO = "μµ"
+_UNIT_LETTERS = "mgslLM"
+_GRID_ROWS = 3
+_GRID_PIECES = 3
 _GREEK = range(0x0370, 0x0400)
 _WHITESPACE = re.compile(r"\s+")
 
@@ -67,14 +75,20 @@ def is_fraction(box: LTTextBox) -> bool:
 
 
 def is_math_region(boxes: list[LTTextBox]) -> bool:
-    """Whether a run of display boxes holds math; fractions and numbers alone are tables."""
-    if not any(_has_math(box) for box in boxes):
+    """Whether a run of display boxes holds math, not a table, a number column or a lone glyph.
+
+    Fractions and ASCII operators count only once a non-ASCII math glyph is there.
+    """
+    math = [char.get_text() for box in boxes for char in _math_chars(box)]
+    if not math:
         return False
-    # Signed numbers with nothing else are a table column.
-    return not all(
-        c in _NUMBER_SIGNS or c.isdigit() or c.isspace() or unicodedata.category(c)[0] == "P"
-        for box in boxes
-        for c in box.get_text()
+    text = " ".join(box.get_text() for box in boxes)
+    if _is_number_column(math, text) or _is_grid(boxes):
+        return False
+    return (
+        len(math) >= 2
+        or any(is_fraction(box) for box in boxes)
+        or any(c in _OPERATORS or unicodedata.category(c) == "Sm" for c in text)
     )
 
 
@@ -105,6 +119,11 @@ def column_of(box: LTTextBox, body: list[LTTextBox], page: LTPage) -> Span:
 
 def render_region(boxes: list[LTTextBox]) -> str:
     """The boxes as rows top to bottom, each read left to right, fractions as num/den."""
+    return "\n".join(" ".join(_piece(box) for box in row) for row in _rows(boxes))
+
+
+def _rows(boxes: list[LTTextBox]) -> list[list[LTTextBox]]:
+    """Boxes clustered into rows by vertical overlap, top to bottom, each ordered by x."""
     rows: list[tuple[float, float, list[LTTextBox]]] = []
     for box in sorted(boxes, key=lambda box: -box.y1):
         for i, (y0, y1, row) in enumerate(rows):
@@ -113,8 +132,23 @@ def render_region(boxes: list[LTTextBox]) -> str:
                 break
         else:
             rows.append((box.y0, box.y1, [box]))
-    return "\n".join(
-        " ".join(_piece(box) for box in sorted(row, key=lambda box: box.x0)) for _, _, row in rows
+    return [sorted(row, key=lambda box: box.x0) for _, _, row in rows]
+
+
+def _is_grid(boxes: list[LTTextBox]) -> bool:
+    """Rows of several separate cells are a table, such as a truth table."""
+    return sum(len(row) >= _GRID_PIECES for row in _rows(boxes)) >= _GRID_ROWS
+
+
+def _is_number_column(math: list[str], text: str) -> bool:
+    """Bounded or signed numbers ("> 5 to ≤ 25%") with nothing else."""
+    return all(c in _NUMBER_COLUMN_MATH for c in math) and all(
+        c in _NUMBER_COLUMN_MATH
+        or c.isdigit()
+        or c.isspace()
+        or c == "%"
+        or unicodedata.category(c)[0] == "P"
+        for c in _TO.sub("", text)
     )
 
 
@@ -125,9 +159,20 @@ def _piece(box: LTTextBox) -> str:
 
 
 def _has_math(box: LTTextBox) -> bool:
-    return any(
-        isinstance(char, LTChar) and is_math_char(char) for line in _lines(box) for char in line
-    )
+    return bool(_math_chars(box))
+
+
+def _math_chars(box: LTTextBox) -> list[LTChar]:
+    found: list[LTChar] = []
+    for line in _lines(box):
+        items = list(line)
+        for char, after in zip(items, [*items[1:], None], strict=True):
+            unit = after is not None and after.get_text() in _UNIT_LETTERS
+            if not isinstance(char, LTChar) or (char.get_text() in _MICRO and unit):
+                continue
+            if is_math_char(char):
+                found.append(char)
+    return found
 
 
 def _has_pi(box: LTTextBox) -> bool:
