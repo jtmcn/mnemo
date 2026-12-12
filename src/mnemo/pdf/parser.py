@@ -8,7 +8,7 @@ import math
 import re
 import statistics
 from bisect import bisect_right
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,14 @@ from mnemo.models import Book, ContentType, is_boilerplate_section
 from mnemo.parsing.models import ContentBlock
 from mnemo.parsing.text import is_monospace_font, split_authors
 from mnemo.pdf.glyphs import GlyphAwareAggregator, GlyphNameResourceManager
-from mnemo.pdf.headings import display_title, is_machine_made, shared_prefix
+from mnemo.pdf.headings import (
+    bookmark_chapter,
+    chapter_number,
+    display_title,
+    is_machine_made,
+    numbered_heading,
+    shared_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,8 @@ _SECTION_SIZE_RATIO = 0.75
 _HEADING_BOXES = 3
 # A heading's glyphs this much smaller than its title are a footnote marker.
 _MARKER_SIZE_RATIO = 0.75
+# A line this much larger than the page's body text can be a numbered section heading.
+_SECTION_HEADING_RATIO = 1.15
 _CHAPTER_PREFIX = re.compile(r"^(?:chapter|part)\s+\w+\s*[.:\-\u2013\u2014]?\s*")
 
 # (page index, negated y) so that ascending order is reading order.
@@ -190,12 +199,13 @@ class PdfParser:
         resources = GlyphNameResourceManager()
         device = GlyphAwareAggregator(resources, laparams=LAParams(line_margin=_LINE_MARGIN))
         interpreter = PDFPageInterpreter(resources, device)
-        machine = {
-            i for i, (_, path) in enumerate(outline) if len(path) == 1 and is_machine_made(path[0])
-        }
+        bookmarks = [path[0] for _, path in outline]
+        top = {i for i, (_, path) in enumerate(outline) if len(path) == 1}
+        machine = {i for i in top if is_machine_made(bookmarks[i])}
+        printed = self._printed_titles(interpreter, device, pages, outline, machine)
         renamed: set[int] = set()
         if machine:
-            titled = self._rename_machine_made(interpreter, device, pages, outline, machine)
+            titled = self._rename_machine_made(outline, machine, printed)
             # Bookmarks such as "1" stay as they are and keep today's heading sizing.
             renamed = {i for i in machine if titled[i][1] != outline[i][1]}
             outline = titled
@@ -230,18 +240,27 @@ class PdfParser:
         # Headings that don't spell out their entry still size back matter, as before.
         back_size = chapter_size or max((size for size, _ in heads.values()), default=0.0)
         styled = _section_styled(outline, heads, chapter_size)
+        parents = {path[0] for _, path in outline if len(path) > 1}
+        candidates = {i for i in top if outline[i][1][0] not in parents and not styled[i]}
+        printed |= self._printed_titles(
+            interpreter, device, pages, outline, candidates - printed.keys()
+        )
+        chapters = _chapter_numbers(outline, bookmarks, candidates, printed)
         entered = -1
         unlisted: list[str] = []
+        # Section titles inferred from numbered headings under the current chapter.
+        inferred: list[str] = []
         # The chapter a top-level entry printed as a section heading belongs under.
         parent: list[str] = []
 
         def _emit(page_number: int, layout: LTPage) -> None:
-            nonlocal run_path, entered, unlisted, parent
+            nonlocal run_path, entered, unlisted, parent, inferred
             nearby = range(
                 max(0, page_number - _FURNITURE_WINDOW),
                 min(len(margin_keys), page_number + _FURNITURE_WINDOW + 1),
             )
             others = [margin_keys[j] for j in nearby if j != page_number]
+            body_size = _body_size(layout) if chapters else 0.0
 
             for box in layout:
                 if not isinstance(box, LTTextBox) or not box.get_text().strip():
@@ -260,7 +279,7 @@ class PdfParser:
                 size = max((char.size for char in chars), default=0.0)
                 if i != entered:
                     entered = i
-                    unlisted = []
+                    unlisted, inferred = [], []
                     if len(path) == 1 and not styled[i]:
                         parent = path
                 elif (i < 0 or i == len(outline) - 1) and _is_unlisted_heading(
@@ -268,10 +287,13 @@ class PdfParser:
                 ):
                     # Front or back matter (a foreword, a glossary) the outline leaves out.
                     unlisted = parent = [_WHITESPACE.sub(" ", box.get_text()).strip()]
+                    inferred = []
                 if unlisted:
                     path = unlisted
                 elif i >= 0 and styled[i] and parent:
                     path = parent + path
+                elif i in chapters:
+                    path = path + inferred
                 if path != run_path:
                     _flush()
                     run_path = path
@@ -285,9 +307,19 @@ class PdfParser:
                 else:
                     if code_run:
                         _flush()
-                    text = _SOFT_HYPHEN_BREAK.sub("", box.get_text())
-                    text = _KEPT_HYPHEN_BREAK.sub("-", text)
-                    text_run.append(_WHITESPACE.sub(" ", text).strip())
+                    segments: list[tuple[list[str] | None, str]] = [(None, _clean(box.get_text()))]
+                    if i in chapters and not unlisted and not _in_margin(box, layout):
+                        segments = _heading_segments(box, chapters[i], body_size)
+                    for titles, text in segments:
+                        if titles:
+                            _flush()
+                            for title in titles:
+                                level = numbered_heading(title, chapters[i]) or 2
+                                inferred = [*inferred[: level - 2], title]
+                            run_path = outline[i][1] + inferred
+                            text_run.extend(titles)
+                        if text:
+                            text_run.append(text)
 
         for page_number, page in enumerate(pages):
             layout = self._upright_layout(interpreter, device, page)
@@ -301,17 +333,14 @@ class PdfParser:
         _flush()
         return blocks
 
+    @staticmethod
     def _rename_machine_made(
-        self,
-        interpreter: PDFPageInterpreter,
-        device: GlyphAwareAggregator,
-        pages: list[PDFPage],
         outline: list[tuple[_Position, list[str]]],
         machine: set[int],
+        printed: dict[int, tuple[str | None, str | None]],
     ) -> list[tuple[_Position, list[str]]]:
         """The outline with machine-made top-level titles named from their printed headings."""
         prefix = shared_prefix([outline[i][1][0] for i in machine])
-        printed = self._printed_titles(interpreter, device, pages, outline, machine)
         renamed = {i: display_title(outline[i][1][0], prefix, *printed[i]) for i in machine}
         # Outline order is by position, so children find their chapter by its old title.
         by_title = {outline[i][1][0]: name for i, name in renamed.items()}
@@ -427,15 +456,103 @@ def _visible_chars(box: LTTextBox) -> list[LTChar]:
     ]
 
 
+def _clean(text: str) -> str:
+    """Box text as one paragraph, with words broken across lines rejoined."""
+    text = _SOFT_HYPHEN_BREAK.sub("", text)
+    text = _KEPT_HYPHEN_BREAK.sub("-", text)
+    return _WHITESPACE.sub(" ", text).strip()
+
+
+def _chapter_numbers(
+    outline: list[tuple[_Position, list[str]]],
+    bookmarks: list[str],
+    candidates: set[int],
+    printed: dict[int, tuple[str | None, str | None]],
+) -> dict[int, str]:
+    """The known chapter number of each candidate entry that can take inferred sections."""
+    chapters: dict[int, str] = {}
+    for i in candidates:
+        title = outline[i][1][0]
+        number = chapter_number(title, printed[i][0]) or bookmark_chapter(bookmarks[i])
+        # A flat outline's "1.1 Terms" entry is a section itself, not chapter 1.
+        if number and numbered_heading(title, number) is None:
+            chapters[i] = number
+    return chapters
+
+
+def _body_size(layout: LTPage) -> float:
+    """The page's most common character size, to the nearest 0.5pt."""
+    sizes = Counter(
+        round(char.size * 2) / 2
+        for box in layout
+        if isinstance(box, LTTextBox)
+        for char in _visible_chars(box)
+    )
+    return sizes.most_common(1)[0][0] if sizes else 0.0
+
+
+def _line_size(line: LTTextLine) -> float:
+    """Median glyph size, so one large symbol doesn't make a body line a heading."""
+    sizes = [c.size for c in line if isinstance(c, LTChar) and not c.get_text().isspace()]
+    return statistics.median(sizes) if sizes else 0.0
+
+
+def _heading_segments(
+    box: LTTextBox, chapter: str, body_size: float
+) -> list[tuple[list[str] | None, str]]:
+    """The box's lines as (section titles that start here, or None, text) runs.
+
+    A heading line is large and numbered for the chapter; same-size lines after it
+    continue its title.
+    """
+    segments: list[tuple[list[str] | None, str]] = []
+    titles: list[str] | None = None
+    text: list[str] = []
+    heading: list[str] = []
+    heading_size = 0.0
+
+    def _close_heading() -> None:
+        nonlocal titles
+        if heading:
+            titles = [*(titles or []), _clean("\n".join(heading))]
+            heading.clear()
+
+    for line in (line for line in box if isinstance(line, LTTextLine)):
+        line_text = line.get_text()
+        size = _line_size(line)
+        if size >= _SECTION_HEADING_RATIO * body_size and numbered_heading(
+            line_text.strip(), chapter
+        ):
+            _close_heading()
+            if text:
+                segments.append((titles, _clean("".join(text))))
+                titles, text = None, []
+            heading.append(_line_at_size(line, size).strip())
+            heading_size = size
+        elif heading and abs(size - heading_size) <= 0.5:
+            heading.append(_line_at_size(line, size).strip())
+        else:
+            _close_heading()
+            text.append(line_text)
+    _close_heading()
+    if titles or text:
+        segments.append((titles, _clean("".join(text))))
+    return segments
+
+
 def _text_at_size(box: LTTextBox, size: float) -> str:
     """The box's text without glyphs set well below size, such as a footnote marker."""
     return "".join(
+        _line_at_size(line, size) for line in box if isinstance(line, LTTextLine)
+    ).strip()
+
+
+def _line_at_size(line: LTTextLine, size: float) -> str:
+    return "".join(
         item.get_text()
-        for line in box
-        if isinstance(line, LTTextLine)
         for item in line
         if not (isinstance(item, LTChar) and item.size < _MARKER_SIZE_RATIO * size)
-    ).strip()
+    )
 
 
 def _is_unlisted_heading(box: LTTextBox, size: float, chapter_size: float) -> bool:

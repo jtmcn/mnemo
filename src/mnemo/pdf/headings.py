@@ -63,3 +63,11 @@ def chapter_number(title: str, printed_number: str | None) -> str | None:
         return printed_number
     match = _TITLE_NUMBER.match(title)
     return match.group(1) if match else None
+
+
+def numbered_heading(text: str, chapter: str) -> int | None:
+    """2 for a "c.n Title" heading in chapter c, 3 for "c.n.n Title"; else None."""
+    match = re.match(rf"{re.escape(chapter)}\.\d+(\.\d+)?\s+(\w)", text)
+    if match is None or not match.group(2).isupper():
+        return None
+    return 3 if match.group(1) else 2

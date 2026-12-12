@@ -30,6 +30,14 @@ class Para:
 
 
 @dataclass
+class Lines:
+    """One line per (text, size) at x=72, at a fixed leading so pdfminer keeps them in one box."""
+
+    lines: list[tuple[str, float]]
+    leading: float = 14
+
+
+@dataclass
 class Code:
     """Courier lines. With positional_indent, leading spaces become an x-offset
     instead of space glyphs, as typeset listings usually do it."""
@@ -51,6 +59,7 @@ class Footnote:
 
     text: str
     font: str = "Times-Roman"
+    size: float = 8
 
 
 @dataclass
@@ -71,7 +80,7 @@ class PageBreak:
     pass
 
 
-Item = Heading | ChapterOpening | Para | Code | Stamp | Footnote | PageBreak
+Item = Heading | ChapterOpening | Para | Lines | Code | Stamp | Footnote | PageBreak
 
 # Enough body text (200+ characters) for parse_book to fingerprint the content.
 DEFAULT_ITEMS: list[Item] = [
@@ -135,7 +144,7 @@ def create_test_pdf(
             canvas.drawString(0, 0, item.text)
             canvas.restoreState()
         elif isinstance(item, Footnote):
-            canvas.setFont(item.font, 8)
+            canvas.setFont(item.font, item.size)
             canvas.drawString(72, 20, item.text)
         elif isinstance(item, Heading):
             y -= item.size - 4
@@ -164,6 +173,12 @@ def create_test_pdf(
                 canvas.bookmarkPage(key, fit="XYZ", top=y + size)
                 canvas.addOutlineEntry(item.bookmark, key, level=0)
             y -= size + 10
+        elif isinstance(item, Lines):
+            for text, size in item.lines:
+                canvas.setFont("Times-Roman", size)
+                canvas.drawString(72, y, text)
+                y -= item.leading
+            y -= 16
         elif isinstance(item, Code):
             canvas.setFont("Courier", 10)
             for line in item.lines:
