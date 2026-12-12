@@ -246,6 +246,93 @@ def create_cyclic_outline_pdf(output_path: Path) -> Path:
     )
 
 
+@dataclass
+class Run:
+    """A text run at (x, y); text is written as latin-1 bytes, so "\x01" is code 1."""
+
+    x: float
+    y: float
+    text: str
+    font: str = "F1"
+    size: float = 10
+
+
+def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
+    encoding = b" /Encoding << /Differences [%s] >>" % differences if differences else b""
+    widths = b" /FirstChar 1 /LastChar 7 /Widths [" + b" ".join([b"600"] * 7) + b"]"
+    return b"<< /Type /Font /Subtype /Type1 /BaseFont /" + base_font + widths + encoding + b" >>"
+
+
+_RUN_FONTS = [
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+    _pi_font(
+        b"ABCDEF+MathematicalPi-One",
+        b"1 /H11005 /H11001 /H9258 /H11128 /H99999 /H11002 /H9271",
+    ),
+    _pi_font(b"GHIJKL+OtherPi", b"1 /Q123"),
+    _pi_font(b"MNOPQR+MathematicalPi-Three", None),
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
+]
+
+
+def create_runs_pdf(
+    output_path: Path,
+    pages: list[list[Run]],
+    outline: list[tuple[str, int, float]] | None = None,
+) -> Path:
+    """Place text runs at exact coordinates in fonts F1-F5, with an optional flat outline.
+
+    Outline tuples are (title, page index, top y). Object layout: 1 catalog,
+    2 pages, 3-7 fonts, then a page and its content stream per page, then outlines.
+    """
+    outline = outline or []
+    page_ids = [8 + 2 * i for i in range(len(pages))]
+    outline_root = 8 + 2 * len(pages)
+    resources = b" /Resources << /Font << " + b" ".join(
+        b"/F%d %d 0 R" % (i + 1, i + 3) for i in range(len(_RUN_FONTS))
+    )
+    resources += b" >> >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R"
+        + (b" /Outlines %d 0 R" % outline_root if outline else b"")
+        + b" >>",
+        b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % i for i in page_ids) + b"]"
+        b" /Count %d >>" % len(pages),
+        *_RUN_FONTS,
+    ]
+    for page_id, runs in zip(page_ids, pages, strict=True):
+        content = b"".join(
+            b"BT /%s %g Tf %g %g Td <%s> Tj ET\n"
+            % (run.font.encode(), run.size, run.x, run.y, run.text.encode("latin-1").hex().encode())
+            for run in runs
+        )
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+            + resources
+            + b" /Contents %d 0 R >>" % (page_id + 1)
+        )
+        objects.append(_stream(content))
+    if outline:
+        first = outline_root + 1
+        last = outline_root + len(outline)
+        objects.append(
+            b"<< /Type /Outlines /First %d 0 R /Last %d 0 R /Count %d >>"
+            % (first, last, len(outline))
+        )
+        for i, (title, page, top) in enumerate(outline):
+            item = outline_root + 1 + i
+            links = b""
+            if i > 0:
+                links += b" /Prev %d 0 R" % (item - 1)
+            if i < len(outline) - 1:
+                links += b" /Next %d 0 R" % (item + 1)
+            objects.append(
+                b"<< /Title (%s) /Parent %d 0 R%s /Dest [%d 0 R /XYZ 72 %g null] >>"
+                % (title.encode("latin-1"), outline_root, links, page_ids[page], top)
+            )
+    return _write_raw_pdf(output_path, objects)
+
+
 def _stream(content: bytes) -> bytes:
     return b"<< /Length %d >>\nstream\n" % len(content) + content + b"endstream"
 

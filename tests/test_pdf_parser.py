@@ -11,6 +11,7 @@ from mnemo.models import ContentType
 from mnemo.parsing import parse_book
 from mnemo.parsing.models import ContentBlock
 from mnemo.pdf import PdfParser
+from mnemo.pdf.glyphs import MATH_PI_GLYPHS
 from tests.fixtures.pdf_factory import (
     Code,
     Footnote,
@@ -18,11 +19,13 @@ from tests.fixtures.pdf_factory import (
     Item,
     PageBreak,
     Para,
+    Run,
     Stamp,
     create_blank_pdf,
     create_cyclic_outline_pdf,
     create_landscape_pdf,
     create_named_dest_pdf,
+    create_runs_pdf,
     create_test_pdf,
 )
 
@@ -522,3 +525,43 @@ class TestContentHash:
         book, _ = parse_book(Path("tests/fixtures/sample.epub"))
 
         assert book.content_hash is not None and len(book.content_hash) == 64
+
+
+_PROSE = (
+    "The committee reviewed the proposal at length and agreed that the schedule was realistic, "
+    "provided that the supporting teams were consulted before any commitments were made to "
+    "the wider organisation, and that the budget was revisited once estimates had settled."
+)
+_BODY = [Run(72, 600 - 14 * i, _PROSE) for i in range(5)]
+
+
+def _all_text(blocks: list[ContentBlock]) -> str:
+    return "".join(b.content for b in blocks)
+
+
+class TestPdfMathGlyphs:
+    def test_pi_glyphs_become_unicode(self, parser, tmp_path):
+        runs = [Run(72, 700, "x "), Run(84, 700, "\x01\x03\x04\x02\x06\x07", font="F2")]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))
+        assert "=θ∂+−υ" in "".join(b.content for b in blocks).replace(" ", "")
+
+    def test_unknown_pi_glyph_is_dropped(self, parser, tmp_path):
+        runs = [Run(72, 700, "a"), Run(80, 700, "\x05", font="F2"), Run(88, 700, "b")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:" not in text
+
+    def test_other_font_keeps_cid_placeholder(self, parser, tmp_path):
+        runs = [Run(72, 700, "\x01", font="F3")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:1)" in text
+
+    def test_pi_font_without_differences_drops_glyphs(self, parser, tmp_path):
+        runs = [Run(72, 700, "\x01\x02", font="F4")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:" not in text
+
+    def test_table_covers_the_spec_appendix(self):
+        assert len(MATH_PI_GLYPHS) == 86
+        assert MATH_PI_GLYPHS["H11005"] == "="
+        assert MATH_PI_GLYPHS["H9271"] == "υ"
+        assert MATH_PI_GLYPHS["H11088"] == "⩽"

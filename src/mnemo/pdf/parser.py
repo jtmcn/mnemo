@@ -12,7 +12,6 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LAParams, LTChar, LTPage, LTTextBox, LTTextLine
 from pdfminer.pdfdocument import (
     PDFDestinationNotFound,
@@ -20,7 +19,7 @@ from pdfminer.pdfdocument import (
     PDFNoOutlines,
     PDFPasswordIncorrect,
 )
-from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+from pdfminer.pdfinterp import PDFPageInterpreter
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdfparser import PDFParser
 from pdfminer.pdftypes import resolve1
@@ -30,6 +29,7 @@ from pdfminer.utils import decode_text
 from mnemo.models import Book, ContentType, is_boilerplate_section
 from mnemo.parsing.models import ContentBlock
 from mnemo.parsing.text import is_monospace_font, split_authors
+from mnemo.pdf.glyphs import GlyphAwareAggregator, GlyphNameResourceManager
 
 logger = logging.getLogger(__name__)
 
@@ -182,8 +182,8 @@ class PdfParser:
     ) -> list[ContentBlock]:
         """Lay out each page and emit ContentBlocks under their outline section."""
         starts = [position for position, _ in outline]
-        resources = PDFResourceManager()
-        device = PDFPageAggregator(resources, laparams=LAParams(line_margin=_LINE_MARGIN))
+        resources = GlyphNameResourceManager()
+        device = GlyphAwareAggregator(resources, laparams=LAParams(line_margin=_LINE_MARGIN))
         interpreter = PDFPageInterpreter(resources, device)
 
         blocks: list[ContentBlock] = []
@@ -290,7 +290,7 @@ class PdfParser:
     def _entry_headings(
         self,
         interpreter: PDFPageInterpreter,
-        device: PDFPageAggregator,
+        device: GlyphAwareAggregator,
         pages: list[PDFPage],
         outline: list[tuple[_Position, list[str]]],
     ) -> dict[int, tuple[float, str]]:
@@ -315,7 +315,7 @@ class PdfParser:
         return heads
 
     def _upright_layout(
-        self, interpreter: PDFPageInterpreter, device: PDFPageAggregator, page: PDFPage
+        self, interpreter: PDFPageInterpreter, device: GlyphAwareAggregator, page: PDFPage
     ) -> LTPage:
         """Lay out a rotated page with its /Rotate or without, whichever reads upright.
 
