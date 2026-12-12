@@ -690,6 +690,15 @@ class TestPdfMachineMadeBookmarks:
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
 
+    def test_small_bare_number_near_the_opening_is_not_the_chapter_number(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening(None, "Wind", "X123-Ch05"),
+            Para(["Body five."]),
+            Para(["12"]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body five").section_path == ["5. Wind"]
+
     def test_lone_machine_made_bookmark_keeps_its_name(self, parser, tmp_path):
         items: list[Item] = [ChapterOpening(None, "Whatever", "X123-Index"), Para(["Index text."])]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
@@ -822,16 +831,39 @@ class TestPdfInferredSections:
             "2.2 Rainfall",
         ]
 
-    def test_footnote_marker_is_dropped_from_a_section_title(self, parser, tmp_path):
+    def test_footnote_markers_at_three_quarter_size_are_dropped(self, parser, tmp_path):
         runs = [
             Run(72, 700, "Clouds and Rain", size=24),
+            Run(233, 706, "1", size=18),
             Run(72, 650, "2.1 Alpha", size=16),
-            Run(134, 656, "5", size=6),
+            Run(136, 655, "5", size=12),
             *_BODY,
         ]
         outline = [("X123-Ch02", 0, 770)]
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
         assert blocks[-1].section_path == ["2. Clouds and Rain", "2.1 Alpha"]
+
+    def test_lettered_run_in_subhead_stays_body_text(self, parser, tmp_path):
+        items = self._chapter(
+            Lines([("2.1 Droplets", 16), ("a. Cloud droplets", 16), ("Droplet body text.", 11)])
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "a. Cloud droplets").section_path == [
+            "2. Clouds and Rain",
+            "2.1 Droplets",
+        ]
+
+    def test_machine_made_child_bookmark_does_not_block_inference(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("3", "Wind", "X123-Ch03"),
+            Para([_FILLER]),
+            Lines([("3.1 Gusts", 16), ("Gust body.", 11)]),
+            Heading("X123-Tables", level=2),
+            Para(["Table body.", _FILLER]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Gust body").section_path == ["3. Wind", "3.1 Gusts"]
+        assert _block_containing(blocks, "Table body").section_path == ["3. Wind", "X123-Tables"]
 
     def test_body_size_numbered_line_is_not_a_section(self, parser, tmp_path):
         items = self._chapter(Para(["2.2 Items in a list stay text."]))

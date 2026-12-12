@@ -50,6 +50,8 @@ _WHITESPACE = re.compile(r"\s+")
 _PAGE_NUMBER_TOKEN = re.compile(r"\b(?:\d+|[ivx]+)\b", re.IGNORECASE)
 _PAGE_NUMBER = re.compile(r"\d{1,4}|[ivx]{1,7}", re.IGNORECASE)
 _DIGITS = re.compile(r"\d+")
+# A run-in subhead label ("a. Cloud droplets") that starts body text, not a title's next line.
+_LETTERED = re.compile(r"[a-z]\.\s")
 
 # Running headers, footers and watermarks sit in the outer tenth of the page and
 # recur within a few pages with only the page number changing. Comparing nearby
@@ -64,8 +66,8 @@ _LINE_MARGIN = 0.8
 _SECTION_SIZE_RATIO = 0.75
 # An entry's heading is the largest of its first few boxes (a "CHAPTER 2" label sits above it).
 _HEADING_BOXES = 3
-# A heading's glyphs this much smaller than its title are a footnote marker.
-_MARKER_SIZE_RATIO = 0.75
+# A heading's glyphs at most this fraction of its title's size are a footnote marker.
+_MARKER_SIZE_RATIO = 0.8
 # A line this much larger than the page's body text can be a numbered section heading.
 _SECTION_HEADING_RATIO = 1.15
 _CHAPTER_PREFIX = re.compile(r"^(?:chapter|part)\s+\w+\s*[.:\-\u2013\u2014]?\s*")
@@ -240,7 +242,12 @@ class PdfParser:
         # Headings that don't spell out their entry still size back matter, as before.
         back_size = chapter_size or max((size for size, _ in heads.values()), default=0.0)
         styled = _section_styled(outline, heads, chapter_size)
-        parents = {path[0] for _, path in outline if len(path) > 1}
+        # A job-file child ("X123-Tables") isn't a section listing, so it doesn't block inference.
+        parents = {
+            path[0]
+            for _, path in outline
+            if len(path) > 1 and not all(is_machine_made(t) for t in path[1:])
+        }
         candidates = {i for i in top if outline[i][1][0] not in parents and not styled[i]}
         printed |= self._printed_titles(
             interpreter, device, pages, outline, candidates - printed.keys()
@@ -371,8 +378,10 @@ class PdfParser:
         for i, boxes in read.items():
             numbers = [box for box in boxes if _DIGITS.fullmatch(box[1])]
             words = [box for box in boxes if not _DIGITS.fullmatch(box[1])]
-            number = max(numbers, key=lambda box: box[0])[1] if numbers else None
             size, text = max(words, key=lambda box: box[0], default=(0.0, ""))
+            big = max(numbers, key=lambda box: box[0], default=None)
+            # A bare number smaller than the title is a stray, such as a table cell.
+            number = big[1] if big and big[0] >= size else None
             # A title is short and set above the text after it; body text alone has none.
             heading = text.count("\n") < 3 and any(s < size - 0.5 for s, _ in words)
             printed[i] = (number, _WHITESPACE.sub(" ", text) if heading else None)
@@ -535,7 +544,7 @@ def _heading_segments(
                 titles, text = None, []
             heading.append(_line_at_size(line, size).strip())
             heading_size = size
-        elif heading and abs(size - heading_size) <= 0.5:
+        elif heading and abs(size - heading_size) <= 0.5 and not _LETTERED.match(line_text):
             heading.append(_line_at_size(line, size).strip())
         else:
             _close_heading()
@@ -557,7 +566,7 @@ def _line_at_size(line: LTTextLine, size: float) -> str:
     return "".join(
         item.get_text()
         for item in line
-        if not (isinstance(item, LTChar) and item.size < _MARKER_SIZE_RATIO * size)
+        if not (isinstance(item, LTChar) and item.size <= _MARKER_SIZE_RATIO * size)
     )
 
 
