@@ -513,7 +513,7 @@ def _furniture_key(box: LTTextBox) -> str | None:
         lines = [line for line in box if isinstance(line, LTTextLine)]
         if len(lines) != 1 or not any(c.isdigit() for c in text):
             return None
-        return _WHITESPACE.sub("", _DIGITS.sub("", text)).lower() or None
+        return _WHITESPACE.sub("", _PAGE_NUMBER_TOKEN.sub("", text)).lower() or None
     text = box.get_text()
     if _PAGE_NUMBER.fullmatch(_WHITESPACE.sub("", text)):
         return ""

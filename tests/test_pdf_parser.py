@@ -450,6 +450,22 @@ class TestPdfPageFurniture:
         _, blocks = parser.parse(path)
         assert ".qxd" not in "\n".join(b.content for b in blocks)
 
+    def test_monospace_slug_with_roman_page_number_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        items += [PageBreak(), Para(["Body three."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Prelims.qxd  12/16/05  10:54 AM  Page {roman}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        text = "\n".join(b.content for b in blocks)
+        assert ".qxd" not in text
+        assert "Body two." in text
+
     def test_repeated_monospace_line_with_unchanging_number_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:
