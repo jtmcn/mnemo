@@ -455,7 +455,7 @@ git worktree add /private/tmp/mnemo-main main
 sqlite3 ~/.mnemo/mnemo.db "select file_path from books where file_path like '%.pdf'" > $SCRATCH/library-pdfs.txt
 ```
 
-Write `$SCRATCH/dump.py`, outside the repo. For each path given, it calls `parse_book` and `Chunker(None).chunk`, then writes JSON with the ordered unique section paths, each chunk's `(section_path, content_type, content)`, and counts of `(cid:`, `.qxd` and MATH blocks. Run it with `PYTHONPATH=/private/tmp/mnemo-main/src uv run python -I` for the baseline, and with the branch's `src` for after.
+Write `$SCRATCH/dump.py`, outside the repo. For each path given, it calls `parse_book` and `Chunker(None).chunk`, then writes JSON with the ordered unique section paths, each chunk's `(section_path, content_type, content)`, and counts of `(cid:`, `.qxd` and MATH blocks. Run it with `uv run --project /private/tmp/mnemo-main python $SCRATCH/dump.py …` for the baseline, and with plain `uv run python $SCRATCH/dump.py …` from the branch checkout for after. Don't use `python -I`: it ignores `PYTHONPATH`, so a `PYTHONPATH` baseline silently imports the branch's code.
 Expected: three JSON files per side.
 
 - [ ] **Step 2: Compare**
