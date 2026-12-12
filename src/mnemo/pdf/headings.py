@@ -9,6 +9,7 @@ _MACHINE_MADE = re.compile(r"[\w.-]+")
 _EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]*$")
 _BOOKMARK_CHAPTER = re.compile(r"(?:^|[-_])Ch(?:apter)?0*(\d+)$", re.IGNORECASE)
 _TITLE_NUMBER = re.compile(r"(?:chapter\s+)?(\d+)\b", re.IGNORECASE)
+_BARE_SECTION_NUMBER = re.compile(r"\d+(?:\.\d+)*")
 
 
 def is_machine_made(title: str) -> bool:
@@ -18,6 +19,11 @@ def is_machine_made(title: str) -> bool:
         and _MACHINE_MADE.fullmatch(title) is not None
         and any(c.isdigit() or c == "_" for c in title)
     )
+
+
+def is_section_bookmark(title: str) -> bool:
+    """A child bookmark that lists a section: a bare number such as "2.1", or not a file name."""
+    return _BARE_SECTION_NUMBER.fullmatch(title) is not None or not is_machine_made(title)
 
 
 def shared_prefix(titles: list[str]) -> str:

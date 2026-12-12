@@ -18,6 +18,7 @@ from mnemo.pdf.headings import (
     clean_bookmark,
     display_title,
     is_machine_made,
+    is_section_bookmark,
     numbered_heading,
     shared_prefix,
 )
@@ -755,8 +756,14 @@ class TestBookmarkNames:
         assert chapter_number("Storage", "5") == "5"
         assert chapter_number("Basics", None) is None
 
+    def test_is_section_bookmark(self):
+        assert is_section_bookmark("2.1 Logs")
+        assert is_section_bookmark("2.1")
+        assert is_section_bookmark("3.2.1")
+        assert not is_section_bookmark("X123-Tables")
+
     def test_numbered_heading(self):
-        assert numbered_heading("2.1 Components of the Cloud", "2") == 2
+        assert numbered_heading("2.1 Counting Raindrops", "2") == 2
         assert numbered_heading("2.1.3 Droplets", "2") == 3
         assert numbered_heading("2.10 Summary", "2") == 2
         assert numbered_heading("12.1 Elsewhere", "2") is None
@@ -778,17 +785,17 @@ class TestPdfInferredSections:
             Para(["Chapter intro text."]),
             Lines(
                 [
-                    ("2.1 Components of the Cloud", 16),
-                    ("System", 16),
-                    ("This section introduces the cast of characters.", 11),
+                    ("2.1 Counting Raindrops on a Window", 16),
+                    ("Pane", 16),
+                    ("This part explains how the tally is kept.", 11),
                 ]
             ),
         )
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Chapter intro").section_path == ["2. Clouds and Rain"]
-        assert _block_containing(blocks, "cast of characters").section_path == [
+        assert _block_containing(blocks, "tally is kept").section_path == [
             "2. Clouds and Rain",
-            "2.1 Components of the Cloud System",
+            "2.1 Counting Raindrops on a Window Pane",
         ]
 
     def test_level_three_heading_nests_under_level_two(self, parser, tmp_path):
@@ -845,13 +852,37 @@ class TestPdfInferredSections:
 
     def test_lettered_run_in_subhead_stays_body_text(self, parser, tmp_path):
         items = self._chapter(
-            Lines([("2.1 Droplets", 16), ("a. Cloud droplets", 16), ("Droplet body text.", 11)])
+            Lines([("2.1 Droplets", 16), ("a. Small puddles", 16), ("Droplet body text.", 11)])
         )
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
-        assert _block_containing(blocks, "a. Cloud droplets").section_path == [
+        assert _block_containing(blocks, "a. Small puddles").section_path == [
             "2. Clouds and Rain",
             "2.1 Droplets",
         ]
+
+    def test_heading_content_keeps_its_small_glyphs(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(72, 650, "2.1 The A", size=16),
+            Run(136.5, 646, "2", size=11),
+            Run(142, 650, " Pattern", size=16),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        block = _block_containing(blocks, "Pattern")
+        assert "2.1 The A2 Pattern" in block.content
+        assert block.section_path == ["2. Clouds and Rain", "2.1 The A Pattern"]
+
+    def test_small_type_page_does_not_lower_the_body_size(self, parser, tmp_path):
+        references = [(f"Reference {n}: a source listed in small type.", 8) for n in range(5)]
+        items = self._chapter(
+            Para([_FILLER] * 6),
+            PageBreak(),
+            Lines([*references, ("2.3 The Next Thing", 11)]),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "The Next Thing").section_path == ["2. Clouds and Rain"]
 
     def test_machine_made_child_bookmark_does_not_block_inference(self, parser, tmp_path):
         items: list[Item] = [
@@ -916,6 +947,37 @@ class TestPdfInferredSections:
         ]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Overview body").section_path == ["Chapter 2: Storage"]
+
+    def test_mixed_outline_takes_no_inferred_sections(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Chapter 1: Basics"),
+            Para(["Intro.", _FILLER]),
+            Heading("1.1 Terms", level=2),
+            Para(["Terms body.", _FILLER]),
+            PageBreak(),
+            Heading("Chapter 2: Storage"),
+            Para(["Storage intro.", _FILLER]),
+            Lines([("2.1 Logs", 16), ("Log body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Log body").section_path == ["Chapter 2: Storage"]
+
+    def test_bare_number_child_bookmarks_are_real_sections(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Chapter 2: Storage"),
+            Para(["Intro.", _FILLER]),
+            Heading("2.1 Logs", level=2, outline_text="2.1"),
+            Para(["Log body.", _FILLER]),
+            Heading("2.2 Trees", level=2, outline_text="2.2"),
+            Para(["Tree body.", _FILLER]),
+            PageBreak(),
+            Heading("Chapter 3: Ports"),
+            Para(["Ports intro.", _FILLER]),
+            Lines([("3.1 Sockets", 16), ("Socket body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Tree body").section_path == ["Chapter 2: Storage", "2.2"]
+        assert _block_containing(blocks, "Socket body").section_path == ["Chapter 3: Ports"]
 
     def test_flat_outline_section_entry_is_not_a_chapter(self, parser, tmp_path):
         # A same-size top-level "1.1" bookmark is its own entry, not a chapter to infer under.

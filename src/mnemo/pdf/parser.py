@@ -36,6 +36,7 @@ from mnemo.pdf.headings import (
     chapter_number,
     display_title,
     is_machine_made,
+    is_section_bookmark,
     numbered_heading,
     shared_prefix,
 )
@@ -242,13 +243,9 @@ class PdfParser:
         # Headings that don't spell out their entry still size back matter, as before.
         back_size = chapter_size or max((size for size, _ in heads.values()), default=0.0)
         styled = _section_styled(outline, heads, chapter_size)
-        # A job-file child ("X123-Tables") isn't a section listing, so it doesn't block inference.
-        parents = {
-            path[0]
-            for _, path in outline
-            if len(path) > 1 and not all(is_machine_made(t) for t in path[1:])
-        }
-        candidates = {i for i in top if outline[i][1][0] not in parents and not styled[i]}
+        # One real section bookmark anywhere means the outline lists sections; infer none.
+        listed = any(is_section_bookmark(t) for _, path in outline for t in path[1:])
+        candidates = set() if listed else {i for i in top if not styled[i]}
         printed |= self._printed_titles(
             interpreter, device, pages, outline, candidates - printed.keys()
         )
@@ -257,6 +254,8 @@ class PdfParser:
         unlisted: list[str] = []
         # Section titles inferred from numbered headings under the current chapter.
         inferred: list[str] = []
+        # Glyph counts by size over the pages laid out so far: the book's body size is the mode.
+        sizes: Counter[float] = Counter()
         # The chapter a top-level entry printed as a section heading belongs under.
         parent: list[str] = []
 
@@ -267,7 +266,7 @@ class PdfParser:
                 min(len(margin_keys), page_number + _FURNITURE_WINDOW + 1),
             )
             others = [margin_keys[j] for j in nearby if j != page_number]
-            body_size = _body_size(layout) if chapters else 0.0
+            body_size = sizes.most_common(1)[0][0] if sizes else 0.0
 
             for box in layout:
                 if not isinstance(box, LTTextBox) or not box.get_text().strip():
@@ -330,13 +329,14 @@ class PdfParser:
                                 ]
                                 inferred.append(title)
                             run_path = outline[i][1] + inferred
-                            text_run.extend(titles)
                         if text:
                             text_run.append(text)
 
         for page_number, page in enumerate(pages):
             layout = self._upright_layout(interpreter, device, page)
             margin_keys.append(_margin_keys(layout))
+            if chapters:
+                sizes.update(_size_counts(layout))
             pending.append((page_number, layout))
             if len(pending) > _FURNITURE_WINDOW:
                 _emit(*pending.popleft())
@@ -495,15 +495,14 @@ def _chapter_numbers(
     return chapters
 
 
-def _body_size(layout: LTPage) -> float:
-    """The page's most common character size, to the nearest 0.5pt."""
-    sizes = Counter(
+def _size_counts(layout: LTPage) -> Counter[float]:
+    """How many glyphs the page sets at each size, to the nearest 0.5pt."""
+    return Counter(
         round(char.size * 2) / 2
         for box in layout
         if isinstance(box, LTTextBox)
         for char in _visible_chars(box)
     )
-    return sizes.most_common(1)[0][0] if sizes else 0.0
 
 
 def _line_size(line: LTTextLine) -> float:
@@ -518,19 +517,29 @@ def _heading_segments(
     """The box's lines as (section titles that start here, or None, text) runs.
 
     A heading line is large and numbered for the chapter; same-size lines after it
-    continue its title.
+    continue its title. The text keeps each heading as printed, as its own paragraph.
     """
     segments: list[tuple[list[str] | None, str]] = []
     titles: list[str] | None = None
+    shown: list[str] = []
     text: list[str] = []
-    heading: list[str] = []
+    # (as printed, without footnote markers) per line of the heading being read.
+    heading: list[tuple[str, str]] = []
     heading_size = 0.0
 
     def _close_heading() -> None:
         nonlocal titles
         if heading:
-            titles = [*(titles or []), _clean("\n".join(heading))]
+            titles = [*(titles or []), _clean("\n".join(bare for _, bare in heading))]
+            shown.append(_clean("".join(raw for raw, _ in heading)))
             heading.clear()
+
+    def _close_segment() -> None:
+        nonlocal titles, shown, text
+        if titles or text:
+            body = [_clean("".join(text))] if text else []
+            segments.append((titles, "\n\n".join([*shown, *body])))
+        titles, shown, text = None, [], []
 
     for line in (line for line in box if isinstance(line, LTTextLine)):
         line_text = line.get_text()
@@ -540,18 +549,16 @@ def _heading_segments(
         ):
             _close_heading()
             if text:
-                segments.append((titles, _clean("".join(text))))
-                titles, text = None, []
-            heading.append(_line_at_size(line, size).strip())
+                _close_segment()
+            heading.append((line_text, _line_at_size(line, size).strip()))
             heading_size = size
         elif heading and abs(size - heading_size) <= 0.5 and not _LETTERED.match(line_text):
-            heading.append(_line_at_size(line, size).strip())
+            heading.append((line_text, _line_at_size(line, size).strip()))
         else:
             _close_heading()
             text.append(line_text)
     _close_heading()
-    if titles or text:
-        segments.append((titles, _clean("".join(text))))
+    _close_segment()
     return segments
 
 
