@@ -30,6 +30,14 @@ from pdfminer.utils import decode_text
 from mnemo.models import Book, ContentType, is_boilerplate_section
 from mnemo.parsing.models import ContentBlock
 from mnemo.parsing.text import is_monospace_font, split_authors
+from mnemo.pdf.equations import (
+    Span,
+    column_of,
+    in_span,
+    is_display_box,
+    is_math_region,
+    render_region,
+)
 from mnemo.pdf.glyphs import GlyphAwareAggregator, GlyphNameResourceManager
 from mnemo.pdf.headings import (
     bookmark_chapter,
@@ -234,6 +242,26 @@ class PdfParser:
                 )
                 code_run.clear()
 
+        # A displayed equation arrives as one short box per fragment.
+        display_run: list[LTTextBox] = []
+
+        def _settle() -> None:
+            if not display_run:
+                return
+            if is_math_region(display_run):
+                _flush()
+                blocks.append(
+                    ContentBlock(
+                        content=render_region(display_run),
+                        content_type=ContentType.MATH,
+                        section_path=list(run_path),
+                    )
+                )
+            else:
+                # Lone equation numbers read on with the text, as before.
+                text_run.extend(_clean(box.get_text()) for box in display_run)
+            display_run.clear()
+
         margin_keys: list[dict[str, str]] = []
         pending: deque[tuple[int, LTPage]] = deque()
         heads = self._entry_headings(interpreter, device, pages, outline, renamed)
@@ -267,6 +295,9 @@ class PdfParser:
             )
             others = [margin_keys[j] for j in nearby if j != page_number]
             body_size = sizes.most_common(1)[0][0] if sizes else 0.0
+            # The page's paragraphs so far, whose columns keep a display run to one column.
+            body: list[LTTextBox] = []
+            run_span: Span | None = None
 
             for box in layout:
                 if not isinstance(box, LTTextBox) or not box.get_text().strip():
@@ -301,10 +332,23 @@ class PdfParser:
                 elif i in chapters:
                     path = path + inferred
                 if path != run_path:
+                    _settle()
                     _flush()
                     run_path = path
 
-                if _is_monospace(chars):
+                mono = _is_monospace(chars)
+                if not mono and is_display_box(box):
+                    if display_run and not in_span(box, run_span):
+                        _settle()
+                    if code_run:
+                        _flush()
+                    if not display_run:
+                        run_span = column_of(box, body)
+                    display_run.append(box)
+                    continue
+                _settle()
+
+                if mono:
                     # Consecutive code boxes are one listing: indented lines often land in
                     # boxes of their own.
                     if text_run:
@@ -313,6 +357,7 @@ class PdfParser:
                 else:
                     if code_run:
                         _flush()
+                    body.append(box)
                     segments: list[tuple[list[str] | None, str]] = [(None, _clean(box.get_text()))]
                     if i in chapters and not unlisted and not _in_margin(box, layout):
                         segments = _heading_segments(box, chapters[i], body_size)
@@ -331,6 +376,8 @@ class PdfParser:
                             run_path = outline[i][1] + inferred
                         if text:
                             text_run.append(text)
+            # Rows are found by height, which means nothing across a page break.
+            _settle()
 
         for page_number, page in enumerate(pages):
             layout = self._upright_layout(interpreter, device, page)

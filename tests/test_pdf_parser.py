@@ -998,3 +998,112 @@ class TestPdfInferredSections:
         ]
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Foo body").section_path == ["Basics"]
+
+
+_PARA_LINE = "the committee reviewed the proposal at length and agreed the schedule"
+_PARA_ABOVE = [Run(72, 760 - 14 * i, f"Above {_PARA_LINE}") for i in range(4)]
+_PARA_BELOW = [Run(72, 640 - 14 * i, f"Below {_PARA_LINE}") for i in range(4)]
+# d/dt = ∂/∂t + u (1.3), one box per fragment as typesetters place them.
+_EQUATION = [
+    Run(160, 690, "d"),
+    Run(160, 676, "dt"),
+    Run(175, 683, "\x01", font="F2"),
+    Run(190, 690, "\x04", font="F2"),
+    Run(190, 676, "\x04", font="F2"),
+    Run(196, 676, "t"),
+    Run(205, 683, "\x02", font="F2"),
+    Run(218, 683, "u"),
+    Run(320, 683, "(1.3)"),
+]
+
+
+# Ends at x 339, so the flush-right equation number sits inside the left column.
+_LEFT_COLUMN = "Left column text set beside the displayed equation, long enough so"
+
+
+def _math(blocks: list[ContentBlock]) -> list[ContentBlock]:
+    return [b for b in blocks if b.content_type == ContentType.MATH]
+
+
+class TestPdfEquations:
+    def test_display_equation_becomes_one_math_block(self, parser, tmp_path):
+        page = _PARA_ABOVE + _EQUATION + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+        assert _block_containing(blocks, "Below").content_type == ContentType.TEXT
+
+    def test_equation_in_symbol_font_groups_without_the_pi_table(self, parser, tmp_path):
+        equation = [
+            Run(160, 690, "d"),
+            Run(160, 676, "dt"),
+            Run(175, 683, "="),
+            Run(190, 690, "\xb6", font="F5"),
+            Run(190, 676, "\xb6", font="F5"),
+            Run(196, 676, "t"),
+            Run(205, 683, "+ u"),
+        ]
+        page = _PARA_ABOVE + equation + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert any("∂" in b.content for b in _math(blocks))
+
+    def test_symbol_glyph_alone_makes_a_short_line_math(self, parser, tmp_path):
+        equation = [Run(160, 683, "\xb6", font="F5"), Run(165, 683, "u = 0")]
+        page = _PARA_ABOVE + equation + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["∂u = 0"]
+
+    def test_inline_symbol_stays_in_its_sentence(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Above the angle "),
+            Run(141, 700, "\x03", font="F2"),
+            Run(148, 700, " grows as the committee reviewed the proposal at length"),
+            *[Run(72, 686 - 14 * i, f"Next {_PARA_LINE}") for i in range(3)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [runs]))
+        assert not _math(blocks)
+        assert "θ" in _block_containing(blocks, "Above the angle").content
+
+    def test_short_rows_with_ascii_equals_are_not_math(self, parser, tmp_path):
+        rows = [Run(160, 690 - 14 * i, text) for i, text in enumerate(["a = 1", "b = 2", "c = 3"])]
+        page = _PARA_ABOVE + rows + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_short_two_line_code_stays_code(self, parser, tmp_path):
+        items = [Heading("Chapter 1"), Para(["Set:"]), Code(["a = 1", "b = 2"]), Para(["Done."])]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "c.pdf", items=items))
+        assert not _math(blocks)
+        assert _block_containing(blocks, "a = 1").content_type == ContentType.CODE
+
+    def test_body_text_beside_an_equation_stays_text(self, parser, tmp_path):
+        left = _LEFT_COLUMN
+        right = "right column text that runs beside the equation"
+        page = [
+            *[Run(72, 760 - 14 * i, left) for i in range(4)],
+            *_EQUATION,
+            *[Run(72, 640 - 14 * i, left) for i in range(4)],
+            *[Run(357, 720 - 14 * i, right) for i in range(6)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert "right column" in _block_containing(blocks, "right column").content
+        assert _block_containing(blocks, "right column").content_type == ContentType.TEXT
+        assert not any("right" in b.content for b in _math(blocks))
+
+    def test_equations_side_by_side_in_two_columns_stay_apart(self, parser, tmp_path):
+        right = "right column text that runs beside the equation"
+        right_equation = [
+            Run(400, 690, "\x04", font="F2"),
+            Run(400, 676, "\x04", font="F2"),
+            Run(406, 676, "y"),
+            Run(520, 683, "(2.4)"),
+        ]
+        page = [
+            *[Run(72, 760 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 760 - 14 * i, right) for i in range(4)],
+            *_EQUATION,
+            *right_equation,
+            *[Run(72, 640 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 640 - 14 * i, right) for i in range(4)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)", "∂/∂y (2.4)"]

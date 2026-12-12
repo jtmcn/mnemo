@@ -309,7 +309,16 @@ class Run:
 def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
     encoding = b" /Encoding << /Differences [%s] >>" % differences if differences else b""
     widths = b" /FirstChar 1 /LastChar 7 /Widths [" + b" ".join([b"600"] * 7) + b"]"
-    return b"<< /Type /Font /Subtype /Type1 /BaseFont /" + base_font + widths + encoding + b" >>"
+    # pdfminer names each glyph's font from its descriptor, as an embedded font has one.
+    descriptor = b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4 >>" % base_font
+    return (
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /"
+        + base_font
+        + widths
+        + encoding
+        + descriptor
+        + b" >>"
+    )
 
 
 _RUN_FONTS = [
@@ -320,7 +329,9 @@ _RUN_FONTS = [
     ),
     _pi_font(b"GHIJKL+OtherPi", b"1 /Q123"),
     _pi_font(b"MNOPQR+MathematicalPi-Three", None),
-    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
+    # pdfminer reads bare Symbol codes as Latin-1, so name the glyph as embedded subsets do.
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol"
+    b" /Encoding << /Differences [182 /partialdiff] >> >>",
 ]
 
 
