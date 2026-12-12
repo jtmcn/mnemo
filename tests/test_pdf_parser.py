@@ -427,6 +427,30 @@ class TestPdfPageFurniture:
         _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
         assert sum(b.content == "}" for b in blocks if b.content_type == ContentType.CODE) == 2
 
+    def test_monospace_slug_with_changing_page_number_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        items += [PageBreak(), Para(["Body three."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Ch01.qxd  9/12/05  7:43 PM  Page {page}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        assert ".qxd" not in "\n".join(b.content for b in blocks)
+
+    def test_repeated_monospace_line_with_unchanging_number_is_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("return 0;", font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote("return 0;", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        assert (
+            sum(b.content == "return 0;" for b in blocks if b.content_type == ContentType.CODE) == 2
+        )
+
     def test_margin_text_repeated_far_apart_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:

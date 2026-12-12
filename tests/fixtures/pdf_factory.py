@@ -81,12 +81,13 @@ def create_test_pdf(
     encrypt: str | None = None,
     header: str | None = None,
     footer: str | None = None,
+    header_font: str = "Times-Roman",
 ) -> Path:
     """Draw items top-down, one line per string; headings become bookmarks when outline=True.
 
     rotation sets /Rotate on every page; encrypt sets a user password. header and
     footer go in the page margins on every page, with {page} or {roman} as the
-    page number.
+    page number; header_font sets the header's font.
     """
     canvas = Canvas(str(output_path), encrypt=encrypt)
     canvas.setTitle(title)
@@ -98,9 +99,10 @@ def create_test_pdf(
     page = 1
 
     def _furniture() -> None:
-        canvas.setFont("Times-Roman", 8)
         if header:
+            canvas.setFont(header_font, 8)
             canvas.drawString(72, 770, header.format(page=page, roman=_roman(page)))
+        canvas.setFont("Times-Roman", 8)
         if footer:
             canvas.drawString(72, 20, footer.format(page=page, roman=_roman(page)))
 
