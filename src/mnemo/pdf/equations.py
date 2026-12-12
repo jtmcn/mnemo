@@ -18,8 +18,8 @@ _SECTION_HEADING = re.compile(r"\d+(\.\d+)+\s+[A-Z]")
 _PROSE_WORD = re.compile(r"\b[a-z][A-Za-z]{3,}\b")
 # ASCII operators, digits, brackets and one- or two-letter variables ("=", "+ u", "dt").
 _ASCII_FRAGMENT = re.compile(r"(?:[\s\d=+\-*/<>()\[\]{}.,]|\b[A-Za-z]{1,2}\b)+")
-# The only math a number column holds: bounds and signs ("> 5 to ≤ 25%", "−1.2").
-_NUMBER_COLUMN_MATH = "<>≤≥±−"
+# The only math a number column holds: bounds, signs and approximations ("≤ 25%", "≈ 22").
+_NUMBER_COLUMN_MATH = "<>≤≥±−≈∼~"
 _TO = re.compile(r"\bto\b")
 _OPERATORS = "=+-<>*/"
 # A micro sign before a unit letter is a unit ("μm"), not a variable.
@@ -141,7 +141,7 @@ def _is_grid(boxes: list[LTTextBox]) -> bool:
 
 
 def _is_number_column(math: list[str], text: str) -> bool:
-    """Bounded or signed numbers ("> 5 to ≤ 25%") with nothing else."""
+    """Bounded, signed or approximate numbers ("> 5 to ≤ 25%", "78% ≈ 22") with nothing else."""
     return all(c in _NUMBER_COLUMN_MATH for c in math) and all(
         c in _NUMBER_COLUMN_MATH
         or c.isdigit()

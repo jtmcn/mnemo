@@ -1271,6 +1271,23 @@ class TestPdfEquations:
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
         assert not _math(blocks)
 
+    @pytest.mark.parametrize("relation", ["\xbb", "~"])
+    def test_approximate_number_column_stays_text(self, parser, tmp_path, relation):
+        # "78% ≈ 22" rows, with ≈ or ∼ set in the Symbol font.
+        column = [
+            run
+            for i, (left, right) in enumerate([("78% ", "22"), ("21% ", "7"), ("1% ", "0.3")])
+            for run in [
+                Run(190 - 5 * len(left), 690 - 14 * i, left),
+                Run(190, 690 - 14 * i, relation, font="F5"),
+                Run(196, 690 - 14 * i, f" {right}"),
+            ]
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "78%" in _block_containing(blocks, "0.3").content
+
     def test_micro_unit_in_a_table_header_is_not_math(self, parser, tmp_path):
         header = [
             Run(160, 683, "SIZE ("),

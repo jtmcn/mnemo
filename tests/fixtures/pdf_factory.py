@@ -334,7 +334,8 @@ _RUN_FONTS = [
     _pi_font(b"MNOPQR+MathematicalPi-Three", None),
     # pdfminer reads bare Symbol codes as Latin-1, so name the glyph as embedded subsets do.
     b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol"
-    b" /Encoding << /Differences [163 /lessequal 182 /partialdiff 217 /logicaland] >> >>",
+    b" /Encoding << /Differences [126 /similar 163 /lessequal 182 /partialdiff 187 /approxequal"
+    b" 217 /logicaland] >> >>",
 ]
 
 
