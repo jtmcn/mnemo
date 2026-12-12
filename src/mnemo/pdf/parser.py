@@ -315,7 +315,13 @@ class PdfParser:
                             _flush()
                             for title in titles:
                                 level = numbered_heading(title, chapters[i]) or 2
-                                inferred = [*inferred[: level - 2], title]
+                                # Keep only shallower titles: a level 3 may have no level 2 above.
+                                inferred = [
+                                    t
+                                    for t in inferred
+                                    if (numbered_heading(t, chapters[i]) or 2) < level
+                                ]
+                                inferred.append(title)
                             run_path = outline[i][1] + inferred
                             text_run.extend(titles)
                         if text:

@@ -798,6 +798,17 @@ class TestPdfInferredSections:
             "2.1.1 Beta",
         ]
 
+    def test_level_three_heading_without_a_level_two_does_not_nest(self, parser, tmp_path):
+        items = self._chapter(
+            Lines([("2.1.1 Beta", 13), ("The beta body sits under the subsection.", 11)]),
+            Lines([("2.1.2 Gamma", 13), ("The gamma body sits under its sibling.", 11)]),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "gamma body").section_path == [
+            "2. Clouds and Rain",
+            "2.1.2 Gamma",
+        ]
+
     def test_two_digit_section_number_is_a_section(self, parser, tmp_path):
         items = self._chapter(Lines([("2.10 Summary", 16), ("Summary body.", 11)]))
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
