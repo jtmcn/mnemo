@@ -859,6 +859,18 @@ class TestPdfInferredSections:
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
         assert _block_containing(blocks, "Summary body").section_path[-1] == "2.10 Summary"
 
+    def test_bare_number_without_a_title_is_not_the_chapter_number(self, parser, tmp_path):
+        # The opening page holds only a stray "7"; the bookmark's chapter 3 still counts.
+        items: list[Item] = [
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(["7"]),
+            PageBreak(),
+            Para([_FILLER]),
+            Lines([("3.1 Hail", 16), ("Hail body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Hail body").section_path == ["Chapter 3", "3.1 Hail"]
+
     def test_heading_in_its_own_box_starts_a_section(self, parser, tmp_path):
         items = self._chapter(Heading("2.2 Rainfall", size=16, bookmark=False), Para(["Rain."]))
         _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))

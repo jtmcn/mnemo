@@ -431,8 +431,8 @@ class PdfParser:
             words = [box for box in boxes if not _DIGITS.fullmatch(box[1])]
             size, text = max(words, key=lambda box: box[0], default=(0.0, ""))
             big = max(numbers, key=lambda box: box[0], default=None)
-            # A bare number smaller than the title is a stray, such as a table cell.
-            number = big[1] if big and big[0] >= size else None
+            # A bare number smaller than the title, or with none, is a stray such as a table cell.
+            number = big[1] if big and size > 0 and big[0] >= size else None
             # A title is short and set above the text after it; body text alone has none.
             heading = text.count("\n") < 3 and any(s < size - 0.5 for s, _ in words)
             printed[i] = (number, _WHITESPACE.sub(" ", text) if heading else None)
