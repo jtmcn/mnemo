@@ -59,7 +59,7 @@ _WHITESPACE = re.compile(r"\s+")
 _PAGE_NUMBER_TOKEN = re.compile(r"\b(?:\d+|[ivx]+)\b", re.IGNORECASE)
 _PAGE_NUMBER = re.compile(r"\d{1,4}|[ivx]{1,7}", re.IGNORECASE)
 _DIGITS = re.compile(r"\d+")
-# A run-in subhead label ("a. Cloud droplets") that starts body text, not a title's next line.
+# A run-in subhead label ("a. First case") that starts body text, not a title's next line.
 _LETTERED = re.compile(r"[a-z]\.\s")
 
 # Running headers, footers and watermarks sit in the outer tenth of the page and

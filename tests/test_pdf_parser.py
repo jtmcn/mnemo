@@ -1314,6 +1314,6 @@ class TestPdfEquations:
         assert "μm" in _block_containing(blocks, "SIZE").content
 
     def test_lone_symbol_box_stays_text(self, parser, tmp_path):
-        page = _PARA_ABOVE + [Run(160, 683, "Vg "), Run(175, 683, "\x03", font="F2")] + _PARA_BELOW
+        page = _PARA_ABOVE + [Run(160, 683, "Kx "), Run(175, 683, "\x03", font="F2")] + _PARA_BELOW
         _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
         assert not _math(blocks)
