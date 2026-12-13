@@ -11,20 +11,35 @@ from mnemo.models import ContentType
 from mnemo.parsing import parse_book
 from mnemo.parsing.models import ContentBlock
 from mnemo.pdf import PdfParser
+from mnemo.pdf.glyphs import MATH_PI_GLYPHS
+from mnemo.pdf.headings import (
+    bookmark_chapter,
+    chapter_number,
+    clean_bookmark,
+    display_title,
+    is_machine_made,
+    is_section_bookmark,
+    numbered_heading,
+    shared_prefix,
+)
 from tests.fixtures.pdf_factory import (
+    ChapterOpening,
     Code,
     Footnote,
     Heading,
     Item,
     LigatureLine,
+    Lines,
     PageBreak,
     Para,
+    Run,
     Stamp,
     create_blank_pdf,
     create_cyclic_outline_pdf,
     create_landscape_pdf,
     create_ligature_pdf,
     create_named_dest_pdf,
+    create_runs_pdf,
     create_test_pdf,
 )
 
@@ -426,6 +441,154 @@ class TestPdfPageFurniture:
         _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
         assert sum(b.content == "}" for b in blocks if b.content_type == ContentType.CODE) == 2
 
+    def test_monospace_slug_with_changing_page_number_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        items += [PageBreak(), Para(["Body three."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Ch01.qxd  3/14/07  2:15 PM  Page {page}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        assert ".qxd" not in "\n".join(b.content for b in blocks)
+
+    def test_monospace_slug_with_roman_page_number_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        items += [PageBreak(), Para(["Body three."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Prelims.qxd  8/02/07  11:05 AM  Page {roman}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        text = "\n".join(b.content for b in blocks)
+        assert ".qxd" not in text
+        assert "Body two." in text
+
+    def test_repeated_monospace_line_with_unchanging_number_is_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("return 0;", font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote("return 0;", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        assert (
+            sum(b.content == "return 0;" for b in blocks if b.content_type == ContentType.CODE) == 2
+        )
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [("case 1:", "case 2:"), ("int i = 0;", "int x = 0;"), ("x[1] = y;", "x[2] = y;")],
+    )
+    def test_monospace_lines_differing_by_a_number_on_two_pages_are_kept(
+        self, parser: PdfParser, tmp_path: Path, first: str, second: str
+    ) -> None:
+        # A slug recurs on most pages; two code lines alike at the foot of two pages are code.
+        items: list[Item] = [Para(["Body one."]), Footnote(first, font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote(second, font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert first in text
+        assert second in text
+
+    def test_proportional_margin_line_never_matches_a_monospace_key(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("Step 1 of the proof.")]
+        items += [
+            PageBreak(),
+            Para(["Body two."]),
+            Footnote("Step 2 of the proof.", font="Courier"),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert "Step 1 of the proof." in text
+        assert "Step 2 of the proof." in text
+
+    def test_identical_monospace_line_on_four_pages_is_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # Enough pages to recur as a slug would, but a slug's number changes.
+        items: list[Item] = [Para(["Body one."]), Footnote("return 0;", font="Courier")]
+        for n in ("two", "three", "four"):
+            items += [PageBreak(), Para([f"Body {n}."]), Footnote("return 0;", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        code = [b for b in blocks if b.content_type == ContentType.CODE]
+        assert sum(b.content == "return 0;" for b in code) == 4
+
+    def test_monospace_slug_on_two_pages_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        # A short typesetter file: its "Page N" slug recurs on just one other page.
+        items: list[Item] = [Para(["Body one."]), PageBreak(), Para(["Body two."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Ch07.qxd  1/2/99  3:04 PM  Page {page}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        text = "\n".join(b.content for b in blocks)
+        assert ".qxd" not in text
+        assert "Body two." in text
+
+    def test_monospace_lines_ending_in_a_bare_number_on_two_pages_are_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("return 1", font="Courier")]
+        items += [PageBreak(), Para(["Body two."]), Footnote("return 2", font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert "return 1" in text
+        assert "return 2" in text
+
+    def test_monospace_lines_differing_by_a_number_on_three_pages_are_kept(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."]), Footnote("return x[0];", font="Courier")]
+        for n in (1, 2):
+            code = Footnote(f"return x[{n}];", font="Courier")
+            items += [PageBreak(), Para([f"Body {n}."]), code]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert all(f"return x[{n}];" in text for n in range(3))
+
+    @pytest.mark.parametrize("pages", [2, 4])
+    def test_monospace_lines_differing_by_a_letter_and_a_number_are_kept(
+        self, parser: PdfParser, tmp_path: Path, pages: int
+    ) -> None:
+        # "x" and "v" are roman numerals only in a slug's "Page iv" tail.
+        lines = [f"return {'xv'[n % 2]}[{n}];" for n in range(pages)]
+        items: list[Item] = []
+        for n, line in enumerate(lines):
+            items += [PageBreak()] if n else []
+            items += [Para([f"Body {n}."]), Footnote(line, font="Courier")]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "book.pdf", items=items))
+        text = "\n".join(b.content for b in blocks)
+        assert all(line in text for line in lines)
+
+    def test_monospace_slug_without_a_page_label_on_four_pages_is_dropped(
+        self, parser: PdfParser, tmp_path: Path
+    ) -> None:
+        items: list[Item] = [Para(["Body one."])]
+        for n in ("two", "three", "four"):
+            items += [PageBreak(), Para([f"Body {n}."])]
+        path = create_test_pdf(
+            tmp_path / "book.pdf",
+            items=items,
+            header="X123-Ch01.qxd  3/14/07  2:15 PM  {page}",
+            header_font="Courier",
+        )
+        _, blocks = parser.parse(path)
+        text = "\n".join(b.content for b in blocks)
+        assert ".qxd" not in text
+        assert "Body four." in text
+
     def test_margin_text_repeated_far_apart_is_kept(
         self, parser: PdfParser, tmp_path: Path
     ) -> None:
@@ -613,3 +776,764 @@ class TestLigatures:
         blocks = self._parse(parser, tmp_path, lines)
         path = _block_containing(blocks, "Glossary body.").section_path
         assert path == ["The Definitions of Some Significant Terms Used"]
+
+
+_PROSE = (
+    "The committee reviewed the proposal at length and agreed that the schedule was realistic, "
+    "provided that the supporting teams were consulted before any commitments were made to "
+    "the wider organisation, and that the budget was revisited once estimates had settled."
+)
+_BODY = [Run(72, 600 - 14 * i, _PROSE) for i in range(5)]
+
+
+def _all_text(blocks: list[ContentBlock]) -> str:
+    return "".join(b.content for b in blocks)
+
+
+class TestPdfMathGlyphs:
+    def test_pi_glyphs_become_unicode(self, parser, tmp_path):
+        runs = [Run(72, 700, "x "), Run(84, 700, "\x01\x03\x04\x02\x06\x07", font="F2")]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))
+        assert "=θ∂+−υ" in "".join(b.content for b in blocks).replace(" ", "")
+
+    def test_unknown_pi_glyph_is_dropped(self, parser, tmp_path):
+        runs = [Run(72, 700, "a"), Run(80, 700, "\x05", font="F2"), Run(88, 700, "b")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:" not in text
+
+    def test_other_font_keeps_cid_placeholder(self, parser, tmp_path):
+        runs = [Run(72, 700, "\x01", font="F3")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:1)" in text
+
+    def test_pi_font_without_differences_drops_glyphs(self, parser, tmp_path):
+        runs = [Run(72, 700, "\x01\x02", font="F4")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "(cid:" not in text
+
+    def test_table_covers_the_spec_appendix(self):
+        assert len(MATH_PI_GLYPHS) == 86
+        assert MATH_PI_GLYPHS["H11005"] == "="
+        assert MATH_PI_GLYPHS["H9271"] == "υ"
+        assert MATH_PI_GLYPHS["H11088"] == "⩽"
+
+
+class TestPdfMachineMadeBookmarks:
+    def test_machine_made_bookmark_takes_the_printed_chapter_title(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Clouds and Rain", "X123-Ch01"),
+            Para(["Body one."]),
+            PageBreak(),
+            ChapterOpening("2", "Snow and Ice", "X123-Ch02"),
+            Para(["Body two."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
+        assert _block_containing(blocks, "Body two").section_path == ["2. Snow and Ice"]
+        # The bare chapter number is part of the opening, not a section of its own.
+        assert {tuple(b.section_path) for b in blocks} == {
+            ("1. Clouds and Rain",),
+            ("2. Snow and Ice",),
+        }
+
+    def test_front_matter_bookmark_is_cleaned_not_renamed(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening(None, "Big Book Title", "X123-Prelims", title_size=42),
+            Para(["Front text."]),
+            PageBreak(),
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Front text").section_path == ["Prelims"]
+        assert _block_containing(blocks, "Body one").section_path == ["1. Basics"]
+
+    def test_chapter_bookmark_without_a_heading_becomes_chapter_n(self, parser, tmp_path):
+        # Two bookmarks so a shared prefix exists; the second page has body text only.
+        items: list[Item] = [
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+            PageBreak(),
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(["Body three."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body three").section_path == ["Chapter 3"]
+
+    def test_paragraph_above_a_smaller_caption_is_not_a_title(self, parser, tmp_path):
+        lines = ["First line of body.", "Second line.", "Third line.", "Fourth line."]
+        items: list[Item] = [
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(lines),
+            Heading("A small caption", bookmark=False, size=8),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Fourth line").section_path == ["Chapter 3"]
+
+    def test_numbered_titles_without_a_job_code_keep_their_names(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Lab-01"),
+            Para(["Lab one text."]),
+            PageBreak(),
+            Heading("Lab-02"),
+            Para(["Lab two text."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Lab one").section_path == ["Lab-01"]
+        assert _block_containing(blocks, "Lab two").section_path == ["Lab-02"]
+
+    def test_footnote_marker_is_dropped_from_the_printed_title(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Clouds and Rain", "X123-Ch01", marker="1"),
+            Para(["Body one."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body one").section_path == ["1. Clouds and Rain"]
+
+    def test_small_bare_number_near_the_opening_is_not_the_chapter_number(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening(None, "Wind", "X123-Ch05"),
+            Para(["Body five."]),
+            Para(["12"]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Body five").section_path == ["5. Wind"]
+
+    def test_lone_machine_made_bookmark_keeps_its_name(self, parser, tmp_path):
+        items: list[Item] = [ChapterOpening(None, "Whatever", "X123-Index"), Para(["Index text."])]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Index text").section_path == ["X123-Index"]
+
+    def test_child_bookmarks_follow_the_renamed_chapter(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("1", "Basics", "X123-Ch01"),
+            Para(["Body one."]),
+            Heading("1.1 Terms", level=2),
+            Para(["Terms text."]),
+            PageBreak(),
+            ChapterOpening("2", "Storage", "X123-Ch02"),
+            Para(["Body two."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Terms text").section_path == ["1. Basics", "1.1 Terms"]
+
+
+class TestBookmarkNames:
+    def test_is_machine_made(self):
+        assert is_machine_made("X123-Ch01")
+        assert is_machine_made("x123_prelims")
+        assert not is_machine_made("Chapter 1: Basics")
+        assert not is_machine_made("Prelims")
+
+    def test_shared_prefix(self):
+        assert shared_prefix(["X123-Ch01", "X123-Ch02", "X123-Index"]) == "X123-"
+        assert shared_prefix(["X123-Ch01"]) == ""
+        assert shared_prefix(["X123-Ch01", "Preface"]) == ""
+        # A letters-only prefix is part of an ordinary title, not a job code.
+        assert shared_prefix(["Lab-01", "Lab-02"]) == ""
+
+    def test_clean_bookmark(self):
+        assert clean_bookmark("X123-Ch06.qxd", "X123-") == "Chapter 6"
+        assert clean_bookmark("X123-Prelims", "X123-") == "Prelims"
+        assert clean_bookmark("X123-Index.qxd", "X123-") == "Index"
+        assert clean_bookmark("X123-Index", "") == "X123-Index"
+
+    def test_bookmark_chapter(self):
+        assert bookmark_chapter("X123-Ch02") == "2"
+        assert bookmark_chapter("X123_chapter10.pdf") == "10"
+        assert bookmark_chapter("X123-Index") is None
+
+    def test_display_title(self):
+        assert display_title("X123-Ch02", "X123-", None, "Storage") == "2. Storage"
+        assert display_title("X123-Ch02", "X123-", "7", "Storage") == "7. Storage"
+        assert display_title("X123-Ch02", "X123-", None, None) == "Chapter 2"
+        assert display_title("X123-Prelims", "X123-", None, "Big Book Title") == "Prelims"
+
+    def test_chapter_number(self):
+        assert chapter_number("Chapter 3: Storage", None) == "3"
+        assert chapter_number("4. Storage", None) == "4"
+        assert chapter_number("Storage", "5") == "5"
+        assert chapter_number("Basics", None) is None
+
+    def test_is_section_bookmark(self):
+        assert is_section_bookmark("2.1 Logs")
+        assert is_section_bookmark("2.1")
+        assert is_section_bookmark("3.2.1")
+        assert not is_section_bookmark("X123-Tables")
+
+    def test_numbered_heading(self):
+        assert numbered_heading("2.1 Counting Raindrops", "2") == 2
+        assert numbered_heading("2.1.3 Droplets", "2") == 3
+        assert numbered_heading("2.10 Summary", "2") == 2
+        assert numbered_heading("12.1 Elsewhere", "2") is None
+        assert numbered_heading("2.1 lowercase start", "2") is None
+        assert numbered_heading("2.1.1.1 Too Deep", "2") is None
+        assert numbered_heading("2. Clouds and Rain", "2") is None
+
+
+# Every fixture carries more 11pt body text than larger type, so 11pt is the page's body size.
+_FILLER = "Body text long enough to outweigh the larger heading type on this page."
+
+
+class TestPdfInferredSections:
+    def _chapter(self, *body: Item) -> list[Item]:
+        return [ChapterOpening("2", "Clouds and Rain", "X123-Ch02"), Para([_FILLER]), *body]
+
+    def test_numbered_heading_sharing_a_box_starts_a_section(self, parser, tmp_path):
+        items = self._chapter(
+            Para(["Chapter intro text."]),
+            Lines(
+                [
+                    ("2.1 Counting Raindrops on a Window", 16),
+                    ("Pane", 16),
+                    ("This part explains how the tally is kept.", 11),
+                ]
+            ),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Chapter intro").section_path == ["2. Clouds and Rain"]
+        assert _block_containing(blocks, "tally is kept").section_path == [
+            "2. Clouds and Rain",
+            "2.1 Counting Raindrops on a Window Pane",
+        ]
+
+    def test_level_three_heading_nests_under_level_two(self, parser, tmp_path):
+        items = self._chapter(
+            Lines([("2.1 Alpha", 16), ("The alpha body sits under the first section.", 11)]),
+            Lines([("2.1.1 Beta", 13), ("The beta body sits under the subsection.", 11)]),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "alpha body").section_path == [
+            "2. Clouds and Rain",
+            "2.1 Alpha",
+        ]
+        assert _block_containing(blocks, "beta body").section_path == [
+            "2. Clouds and Rain",
+            "2.1 Alpha",
+            "2.1.1 Beta",
+        ]
+
+    def test_level_three_heading_without_a_level_two_does_not_nest(self, parser, tmp_path):
+        items = self._chapter(
+            Lines([("2.1.1 Beta", 13), ("The beta body sits under the subsection.", 11)]),
+            Lines([("2.1.2 Gamma", 13), ("The gamma body sits under its sibling.", 11)]),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "gamma body").section_path == [
+            "2. Clouds and Rain",
+            "2.1.2 Gamma",
+        ]
+
+    def test_two_digit_section_number_is_a_section(self, parser, tmp_path):
+        items = self._chapter(Lines([("2.10 Summary", 16), ("Summary body.", 11)]))
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Summary body").section_path[-1] == "2.10 Summary"
+
+    def test_bare_number_without_a_title_is_not_the_chapter_number(self, parser, tmp_path):
+        # The opening page holds only a stray "7"; the bookmark's chapter 3 still counts.
+        items: list[Item] = [
+            ChapterOpening(None, "", "X123-Ch03"),
+            Para(["7"]),
+            PageBreak(),
+            Para([_FILLER]),
+            Lines([("3.1 Hail", 16), ("Hail body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Hail body").section_path == ["Chapter 3", "3.1 Hail"]
+
+    def test_heading_in_its_own_box_starts_a_section(self, parser, tmp_path):
+        items = self._chapter(Heading("2.2 Rainfall", size=16, bookmark=False), Para(["Rain."]))
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Rain.").section_path == [
+            "2. Clouds and Rain",
+            "2.2 Rainfall",
+        ]
+
+    def test_footnote_markers_at_three_quarter_size_are_dropped(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(233, 706, "1", size=18),
+            Run(72, 650, "2.1 Alpha", size=16),
+            Run(136, 655, "5", size=12),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        assert blocks[-1].section_path == ["2. Clouds and Rain", "2.1 Alpha"]
+
+    def test_lettered_run_in_subhead_stays_body_text(self, parser, tmp_path):
+        items = self._chapter(
+            Lines([("2.1 Droplets", 16), ("a. Small puddles", 16), ("Droplet body text.", 11)])
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "a. Small puddles").section_path == [
+            "2. Clouds and Rain",
+            "2.1 Droplets",
+        ]
+
+    @pytest.mark.parametrize(
+        ("before", "x", "after"), [("2.1 The CO", 146, " Budget"), ("2.1 Sources of CO", 189, "")]
+    )
+    def test_heading_keeps_a_subscript_in_its_title(self, parser, tmp_path, before, x, after):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(72, 650, before, size=16),
+            Run(x, 646, "2", size=11),
+            *([Run(x + 6, 650, after, size=16)] if after else []),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        title = f"{before}2{after}"
+        block = _block_containing(blocks, title)
+        assert block.section_path == ["2. Clouds and Rain", title]
+
+    def test_raised_footnote_marker_mid_title_is_dropped(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(72, 650, "2.1 The Glow", size=16),
+            Run(161, 656, "5", size=12),
+            Run(167, 650, " Function", size=16),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        block = _block_containing(blocks, "Function")
+        assert "2.1 The Glow5 Function" in block.content
+        assert block.section_path == ["2. Clouds and Rain", "2.1 The Glow Function"]
+
+    def test_small_type_page_does_not_lower_the_body_size(self, parser, tmp_path):
+        references = [(f"Reference {n}: a source listed in small type.", 8) for n in range(5)]
+        items = self._chapter(
+            Para([_FILLER] * 6),
+            PageBreak(),
+            Lines([*references, ("2.3 The Next Thing", 11)]),
+        )
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "The Next Thing").section_path == ["2. Clouds and Rain"]
+
+    def test_machine_made_child_bookmark_does_not_block_inference(self, parser, tmp_path):
+        items: list[Item] = [
+            ChapterOpening("3", "Wind", "X123-Ch03"),
+            Para([_FILLER]),
+            Lines([("3.1 Gusts", 16), ("Gust body.", 11)]),
+            Heading("X123-Tables", level=2),
+            Para(["Table body.", _FILLER]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Gust body").section_path == ["3. Wind", "3.1 Gusts"]
+        assert _block_containing(blocks, "Table body").section_path == ["3. Wind", "X123-Tables"]
+
+    def test_body_size_numbered_line_is_not_a_section(self, parser, tmp_path):
+        items = self._chapter(Para(["2.2 Items in a list stay text."]))
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Items in a list").section_path == ["2. Clouds and Rain"]
+
+    def test_heading_numbered_for_another_chapter_is_not_a_section(self, parser, tmp_path):
+        items = self._chapter(Lines([("3.1 Elsewhere Entirely", 16), ("Cross body.", 11)]))
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Cross body").section_path == ["2. Clouds and Rain"]
+
+    def test_large_numbered_text_in_the_margin_is_not_a_section(self, parser, tmp_path):
+        items = self._chapter(Para(["More body."]), Footnote("2.3 Margin Words 7", size=16))
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert "Margin Words" in "".join(b.content for b in blocks)
+        assert all(len(b.section_path) == 1 for b in blocks)
+
+    def test_inferred_section_ends_at_the_next_chapter(self, parser, tmp_path):
+        items = self._chapter(Lines([("2.1 Alpha", 16), ("Alpha body.", 11)]))
+        items += [PageBreak(), ChapterOpening("3", "Wind", "X123-Ch03"), Para([_FILLER])]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Alpha body").section_path[-1] == "2.1 Alpha"
+        assert {tuple(b.section_path) for b in blocks if "outweigh" in b.content} == {
+            ("2. Clouds and Rain",),
+            ("3. Wind",),
+        }
+
+    def test_outline_with_section_bookmarks_takes_no_inferred_sections(self, parser, tmp_path):
+        items = [
+            Heading("Chapter 2: Storage"),
+            Para(["Intro.", _FILLER]),
+            Heading("2.1 Logs", level=2),
+            Para(["Log body."]),
+            Heading("2.2 Extra", size=16, bookmark=False),
+            Para(["Extra body."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Extra body").section_path == [
+            "Chapter 2: Storage",
+            "2.1 Logs",
+        ]
+
+    def test_chapter_with_section_bookmarks_infers_none_before_them(self, parser, tmp_path):
+        items = [
+            Heading("Chapter 2: Storage"),
+            Para(["Intro.", _FILLER]),
+            Lines([("2.1 Overview", 16), ("Overview body.", 11)]),
+            Heading("2.2 Logs", level=2),
+            Para(["Log body."]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Overview body").section_path == ["Chapter 2: Storage"]
+
+    def test_mixed_outline_takes_no_inferred_sections(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Chapter 1: Basics"),
+            Para(["Intro.", _FILLER]),
+            Heading("1.1 Terms", level=2),
+            Para(["Terms body.", _FILLER]),
+            PageBreak(),
+            Heading("Chapter 2: Storage"),
+            Para(["Storage intro.", _FILLER]),
+            Lines([("2.1 Logs", 16), ("Log body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Log body").section_path == ["Chapter 2: Storage"]
+
+    def test_bare_number_child_bookmarks_are_real_sections(self, parser, tmp_path):
+        items: list[Item] = [
+            Heading("Chapter 2: Storage"),
+            Para(["Intro.", _FILLER]),
+            Heading("2.1 Logs", level=2, outline_text="2.1"),
+            Para(["Log body.", _FILLER]),
+            Heading("2.2 Trees", level=2, outline_text="2.2"),
+            Para(["Tree body.", _FILLER]),
+            PageBreak(),
+            Heading("Chapter 3: Ports"),
+            Para(["Ports intro.", _FILLER]),
+            Lines([("3.1 Sockets", 16), ("Socket body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Tree body").section_path == ["Chapter 2: Storage", "2.2"]
+        assert _block_containing(blocks, "Socket body").section_path == ["Chapter 3: Ports"]
+
+    def test_flat_outline_section_entry_is_not_a_chapter(self, parser, tmp_path):
+        # A same-size top-level "1.1" bookmark is its own entry, not a chapter to infer under.
+        items = [
+            Heading("Chapter 1"),
+            Para(["Chapter body.", _FILLER]),
+            Heading("1.1 First"),
+            Para(["First body.", _FILLER]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "First body").section_path == ["1.1 First"]
+
+    def test_chapter_without_known_number_gets_no_inferred_sections(self, parser, tmp_path):
+        items = [
+            Heading("Basics", size=24),
+            Para(["Intro.", _FILLER]),
+            Lines([("1.1 Foo Bar", 16), ("Foo body.", 11)]),
+        ]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "b.pdf", items=items))
+        assert _block_containing(blocks, "Foo body").section_path == ["Basics"]
+
+
+_PARA_LINE = "the committee reviewed the proposal at length and agreed the schedule"
+_PARA_ABOVE = [Run(72, 760 - 14 * i, f"Above {_PARA_LINE}") for i in range(4)]
+_PARA_BELOW = [Run(72, 640 - 14 * i, f"Below {_PARA_LINE}") for i in range(4)]
+# d/dt = ∂/∂t + u (1.3), one box per fragment as typesetters place them.
+_EQUATION = [
+    Run(160, 690, "d"),
+    Run(160, 676, "dt"),
+    Run(175, 683, "\x01", font="F2"),
+    Run(190, 690, "\x04", font="F2"),
+    Run(190, 676, "\x04", font="F2"),
+    Run(196, 676, "t"),
+    Run(205, 683, "\x02", font="F2"),
+    Run(218, 683, "u"),
+    Run(320, 683, "(1.3)"),
+]
+
+
+# Ends at x 339, so the flush-right equation number sits inside the left column.
+_LEFT_COLUMN = "Left column text set beside the displayed equation, long enough so"
+
+
+def _math(blocks: list[ContentBlock]) -> list[ContentBlock]:
+    return [b for b in blocks if b.content_type == ContentType.MATH]
+
+
+class TestPdfEquations:
+    def test_display_equation_becomes_one_math_block(self, parser, tmp_path):
+        page = _PARA_ABOVE + _EQUATION + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+        assert _block_containing(blocks, "Below").content_type == ContentType.TEXT
+
+    def test_equation_in_symbol_font_groups_without_the_pi_table(self, parser, tmp_path):
+        equation = [
+            Run(160, 690, "d"),
+            Run(160, 676, "dt"),
+            Run(175, 683, "="),
+            Run(190, 690, "\xb6", font="F5"),
+            Run(190, 676, "\xb6", font="F5"),
+            Run(195, 676, "t"),
+            Run(205, 683, "+ u"),
+            Run(320, 683, "(1.3)"),
+        ]
+        page = _PARA_ABOVE + equation + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+
+    def test_symbol_glyph_alone_makes_a_short_line_math(self, parser, tmp_path):
+        equation = [Run(160, 683, "\xb6", font="F5"), Run(165, 683, "u = 0")]
+        page = _PARA_ABOVE + equation + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["∂u = 0"]
+
+    def test_inline_symbol_stays_in_its_sentence(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Above the angle "),
+            Run(141, 700, "\x03", font="F2"),
+            Run(148, 700, " grows as the committee reviewed the proposal at length"),
+            *[Run(72, 686 - 14 * i, f"Next {_PARA_LINE}") for i in range(3)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [runs]))
+        assert not _math(blocks)
+        assert "θ" in _block_containing(blocks, "Above the angle").content
+
+    def test_short_rows_with_ascii_equals_are_not_math(self, parser, tmp_path):
+        rows = [Run(160, 690 - 14 * i, text) for i, text in enumerate(["a = 1", "b = 2", "c = 3"])]
+        page = _PARA_ABOVE + rows + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_short_two_line_code_stays_code(self, parser, tmp_path):
+        items = [Heading("Chapter 1"), Para(["Set:"]), Code(["a = 1", "b = 2"]), Para(["Done."])]
+        _, blocks = parser.parse(create_test_pdf(tmp_path / "c.pdf", items=items))
+        assert not _math(blocks)
+        assert _block_containing(blocks, "a = 1").content_type == ContentType.CODE
+
+    def test_body_text_beside_an_equation_stays_text(self, parser, tmp_path):
+        left = _LEFT_COLUMN
+        right = "right column text that runs beside the equation"
+        page = [
+            *[Run(72, 760 - 14 * i, left) for i in range(4)],
+            *_EQUATION,
+            *[Run(72, 640 - 14 * i, left) for i in range(4)],
+            *[Run(357, 720 - 14 * i, right) for i in range(6)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+        assert _block_containing(blocks, "right column").content_type == ContentType.TEXT
+        assert not any("right" in b.content for b in _math(blocks))
+
+    def test_equations_side_by_side_in_two_columns_stay_apart(self, parser, tmp_path):
+        right = "right column text that runs beside the equation"
+        right_equation = [
+            Run(400, 690, "\x04", font="F2"),
+            Run(400, 676, "\x04", font="F2"),
+            Run(406, 676, "y"),
+            Run(520, 683, "(2.4)"),
+        ]
+        page = [
+            *[Run(72, 760 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 760 - 14 * i, right) for i in range(4)],
+            *_EQUATION,
+            *right_equation,
+            *[Run(72, 640 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 640 - 14 * i, right) for i in range(4)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)", "∂/∂y (2.4)"]
+
+    def test_two_short_ascii_rows_stay_text(self, parser, tmp_path):
+        rows = [Run(160, 690, "a = 1"), Run(160, 676, "b = 2")]
+        page = _PARA_ABOVE + rows + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "a = 1" in _block_containing(blocks, "b = 2").content
+
+    def test_contents_style_number_pair_stays_text(self, parser, tmp_path):
+        page = _PARA_ABOVE + [Run(400, 690, "48"), Run(400, 676, "51")] + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_sentence_with_a_pi_equals_stays_text(self, parser, tmp_path):
+        sentence = [
+            Run(160, 683, "Solving, we obtain x "),
+            Run(244, 683, "\x01", font="F2"),
+            Run(251, 683, " 7 m."),
+        ]
+        page = _PARA_ABOVE + sentence + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_short_prose_with_a_greek_letter_stays_text(self, parser, tmp_path):
+        sentence = [
+            Run(160, 683, "the angle "),
+            Run(200, 683, "\x03", font="F2"),
+            Run(206, 683, " grows"),
+        ]
+        page = _PARA_ABOVE + sentence + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "θ" in _block_containing(blocks, "the angle").content
+
+    def test_equations_in_opposite_columns_without_a_paragraph_above_stay_apart(
+        self, parser, tmp_path
+    ):
+        right = "right column text that runs below the equation"
+        page = [
+            Run(160, 690, "\x04", font="F2"),
+            Run(160, 676, "\x04", font="F2"),
+            Run(166, 676, "t"),
+            Run(280, 683, "(1.1)"),
+            Run(400, 690, "\x04", font="F2"),
+            Run(400, 676, "\x04", font="F2"),
+            Run(406, 676, "y"),
+            Run(520, 683, "(2.4)"),
+            *[Run(72, 640 - 14 * i, _LEFT_COLUMN) for i in range(4)],
+            *[Run(357, 640 - 14 * i, right) for i in range(4)],
+        ]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert sorted(b.content for b in _math(blocks)) == ["∂/∂t (1.1)", "∂/∂y (2.4)"]
+
+    def test_numbered_heading_with_a_greek_letter_stays_a_heading(self, parser, tmp_path):
+        runs = [
+            Run(72, 700, "Clouds and Rain", size=24),
+            Run(72, 650, "2.1 The ", size=16),
+            Run(127, 650, "\x03", font="F2", size=16),
+            Run(137, 650, " Balance", size=16),
+            *_BODY,
+        ]
+        outline = [("X123-Ch02", 0, 770)]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs], outline=outline))
+        assert not _math(blocks)
+        assert blocks[-1].section_path == ["2. Clouds and Rain", "2.1 The θ Balance"]
+
+    # Crosses the page midline (x 306), as a one-column display equation does.
+    _CENTRED = [
+        Run(220, 690, "d"),
+        Run(220, 676, "dt"),
+        Run(240, 683, "\x01", font="F2"),
+        Run(300, 690, "\x04", font="F2"),
+        Run(300, 676, "\x04", font="F2"),
+        Run(306, 676, "t"),
+        Run(330, 683, "\x02", font="F2"),
+        Run(345, 683, "u"),
+        Run(370, 683, "(1.3)"),
+    ]
+
+    def test_one_column_equation_without_a_paragraph_above_stays_whole(self, parser, tmp_path):
+        page = self._CENTRED + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+
+    def test_equation_on_a_page_without_paragraphs_stays_whole(self, parser, tmp_path):
+        page = [*self._CENTRED, Run(72, 640, "A closing line."), Run(72, 626, "Another one.")]
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["d/dt = ∂/∂t + u (1.3)"]
+
+    def test_number_column_with_minus_signs_stays_text(self, parser, tmp_path):
+        column = [
+            Run(160, 690, "\x06", font="F2"),
+            Run(166, 690, "1.2"),
+            Run(166, 676, "3.4"),
+            Run(160, 662, "\x06", font="F2"),
+            Run(166, 662, "5.6"),
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "−5.6" in _block_containing(blocks, "3.4").content
+
+    def test_truth_table_with_a_logic_header_stays_text(self, parser, tmp_path):
+        header = [
+            Run(160, 700, "A"),
+            Run(220, 700, "B"),
+            Run(280, 700, "A "),
+            Run(290, 700, "\xd9", font="F5"),
+            Run(297, 700, " B"),
+        ]
+        cells = [
+            Run(160 + 60 * col, 676 - 24 * row, value)
+            for row, values in enumerate(["TTT", "TFF", "FFF"])
+            for col, value in enumerate(values)
+        ]
+        below = [Run(72, 600 - 14 * i, f"Below {_PARA_LINE}") for i in range(4)]
+        page = _PARA_ABOVE + header + cells + below
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    def test_bounded_percentage_column_stays_text(self, parser, tmp_path):
+        column = [
+            run
+            for i, (low, high) in enumerate([("5", "25%"), ("25", "50%"), ("50", "87%")])
+            for run in [
+                Run(160, 690 - 14 * i, f">{low} to "),
+                Run(190, 690 - 14 * i, "\xa3", font="F5"),
+                Run(196, 690 - 14 * i, high),
+            ]
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+
+    @pytest.mark.parametrize("relation", ["\xbb", "~"])
+    def test_approximate_number_column_stays_text(self, parser, tmp_path, relation):
+        # "78% ≈ 22" rows, with ≈ or ∼ set in the Symbol font.
+        column = [
+            run
+            for i, (left, right) in enumerate([("78% ", "22"), ("21% ", "7"), ("1% ", "0.3")])
+            for run in [
+                Run(190 - 5 * len(left), 690 - 14 * i, left),
+                Run(190, 690 - 14 * i, relation, font="F5"),
+                Run(196, 690 - 14 * i, f" {right}"),
+            ]
+        ]
+        page = _PARA_ABOVE + column + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "78%" in _block_containing(blocks, "0.3").content
+
+    def test_micro_unit_in_a_table_header_is_not_math(self, parser, tmp_path):
+        header = [
+            Run(160, 683, "SIZE ("),
+            Run(187, 683, "\x08", font="F2"),
+            Run(193, 683, "m) 0.1 "),
+            Run(223, 683, "\x08", font="F2"),
+            Run(229, 683, "m to 1"),
+        ]
+        page = _PARA_ABOVE + header + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert "μm" in _block_containing(blocks, "SIZE").content
+
+    def test_one_relation_with_an_equation_number_is_math(self, parser, tmp_path):
+        equation = [
+            Run(160, 683, "dU "),
+            Run(175, 683, "\xba", font="F5"),
+            Run(182, 683, " dW/V"),
+            Run(320, 683, "(2.17)"),
+        ]
+        page = _PARA_ABOVE + equation + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert [b.content for b in _math(blocks)] == ["dU ≡ dW/V (2.17)"]
+
+    @pytest.mark.parametrize(
+        ("before", "glyph", "after", "text"),
+        [
+            ("", "\xae", "", "→"),
+            ("Client ", "\xae", " Server", "Client → Server"),
+            ("3 ", "\xb4", " 4 Grid", "3 × 4 Grid"),
+            ("Age ", "\xa3", " 5 Years", "Age ≤ 5 Years"),
+            ("", "\x03", "-axis", "θ-axis"),
+            ("", "\x03", "/s", "θ/s"),
+        ],
+    )
+    def test_one_symbol_without_another_operator_stays_text(
+        self, parser, tmp_path, before, glyph, after, text
+    ):
+        x = 160 + 4.5 * len(before)
+        font = "F2" if glyph == "\x03" else "F5"
+        line = [Run(160, 683, before), Run(x, 683, glyph, font=font), Run(x + 7, 683, after)]
+        page = _PARA_ABOVE + [run for run in line if run.text] + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)
+        assert text in "\n".join(b.content for b in blocks)
+
+    def test_lone_symbol_box_stays_text(self, parser, tmp_path):
+        page = _PARA_ABOVE + [Run(160, 683, "Kx "), Run(175, 683, "\x03", font="F2")] + _PARA_BELOW
+        _, blocks = parser.parse(create_runs_pdf(tmp_path / "e.pdf", [page]))
+        assert not _math(blocks)

@@ -30,6 +30,14 @@ class Para:
 
 
 @dataclass
+class Lines:
+    """One line per (text, size) at x=72, at a fixed leading so pdfminer keeps them in one box."""
+
+    lines: list[tuple[str, float]]
+    leading: float = 14
+
+
+@dataclass
 class Code:
     """Courier lines. With positional_indent, leading spaces become an x-offset
     instead of space glyphs, as typeset listings usually do it."""
@@ -51,13 +59,28 @@ class Footnote:
 
     text: str
     font: str = "Times-Roman"
+    size: float = 8
+
+
+@dataclass
+class ChapterOpening:
+    """A chapter title at x=72 with its bare number at x=500 on the same band, bookmarked
+    under bookmark. An empty title draws nothing, leaving only the bookmark. marker is a
+    small superscript after the title, like a footnote mark."""
+
+    number: str | None
+    title: str
+    bookmark: str
+    title_size: float = 32
+    number_size: float = 48
+    marker: str = ""
 
 
 class PageBreak:
     pass
 
 
-Item = Heading | Para | Code | Stamp | Footnote | PageBreak
+Item = Heading | ChapterOpening | Para | Lines | Code | Stamp | Footnote | PageBreak
 
 # Enough body text (200+ characters) for parse_book to fingerprint the content.
 DEFAULT_ITEMS: list[Item] = [
@@ -81,12 +104,13 @@ def create_test_pdf(
     encrypt: str | None = None,
     header: str | None = None,
     footer: str | None = None,
+    header_font: str = "Times-Roman",
 ) -> Path:
     """Draw items top-down, one line per string; headings become bookmarks when outline=True.
 
     rotation sets /Rotate on every page; encrypt sets a user password. header and
     footer go in the page margins on every page, with {page} or {roman} as the
-    page number.
+    page number; header_font sets the header's font.
     """
     canvas = Canvas(str(output_path), encrypt=encrypt)
     canvas.setTitle(title)
@@ -98,9 +122,10 @@ def create_test_pdf(
     page = 1
 
     def _furniture() -> None:
-        canvas.setFont("Times-Roman", 8)
         if header:
+            canvas.setFont(header_font, 8)
             canvas.drawString(72, 770, header.format(page=page, roman=_roman(page)))
+        canvas.setFont("Times-Roman", 8)
         if footer:
             canvas.drawString(72, 20, footer.format(page=page, roman=_roman(page)))
 
@@ -119,7 +144,7 @@ def create_test_pdf(
             canvas.drawString(0, 0, item.text)
             canvas.restoreState()
         elif isinstance(item, Footnote):
-            canvas.setFont(item.font, 8)
+            canvas.setFont(item.font, item.size)
             canvas.drawString(72, 20, item.text)
         elif isinstance(item, Heading):
             y -= item.size - 4
@@ -130,6 +155,30 @@ def create_test_pdf(
                 canvas.bookmarkPage(key, fit="XYZ", top=y + item.size)
                 canvas.addOutlineEntry(item.outline_text or item.text, key, level=item.level - 1)
             y -= item.size + 10
+        elif isinstance(item, ChapterOpening):
+            size = max(item.title_size, item.number_size if item.number else 0)
+            y -= size - 4
+            if item.title:
+                canvas.setFont("Times-Bold", item.title_size)
+                canvas.drawString(72, y, item.title)
+                if item.marker:
+                    width = canvas.stringWidth(item.title, "Times-Bold", item.title_size)
+                    canvas.setFont("Times-Roman", item.title_size * 0.4)
+                    canvas.drawString(72 + width, y + item.title_size * 0.4, item.marker)
+            if item.number:
+                canvas.setFont("Times-Bold", item.number_size)
+                canvas.drawString(500, y, item.number)
+            if outline:
+                key = f"h{n}"
+                canvas.bookmarkPage(key, fit="XYZ", top=y + size)
+                canvas.addOutlineEntry(item.bookmark, key, level=0)
+            y -= size + 10
+        elif isinstance(item, Lines):
+            for text, size in item.lines:
+                canvas.setFont("Times-Roman", size)
+                canvas.drawString(72, y, text)
+                y -= item.leading
+            y -= 16
         elif isinstance(item, Code):
             canvas.setFont("Courier", 10)
             for line in item.lines:
@@ -315,6 +364,108 @@ def _pdf_string(text: str) -> bytes:
     if text.isascii():
         return b"(%s)" % text.encode()
     return b"<FEFF%s>" % text.encode("utf-16-be").hex().upper().encode()
+
+
+@dataclass
+class Run:
+    """A text run at (x, y); text is written as latin-1 bytes, so "\x01" is code 1."""
+
+    x: float
+    y: float
+    text: str
+    font: str = "F1"
+    size: float = 10
+
+
+def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
+    encoding = b" /Encoding << /Differences [%s] >>" % differences if differences else b""
+    widths = b" /FirstChar 1 /LastChar 8 /Widths [" + b" ".join([b"600"] * 8) + b"]"
+    # pdfminer names each glyph's font from its descriptor, as an embedded font has one.
+    descriptor = (
+        b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4"
+        b" /FontBBox [0 0 1000 1000] >>" % base_font
+    )
+    return (
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /"
+        + base_font
+        + widths
+        + encoding
+        + descriptor
+        + b" >>"
+    )
+
+
+_RUN_FONTS = [
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+    _pi_font(
+        b"ABCDEF+MathematicalPi-One",
+        b"1 /H11005 /H11001 /H9258 /H11128 /H99999 /H11002 /H9271 /H9262",
+    ),
+    _pi_font(b"GHIJKL+OtherPi", b"1 /Q123"),
+    _pi_font(b"MNOPQR+MathematicalPi-Three", None),
+    # pdfminer reads bare Symbol codes as Latin-1, so name the glyph as embedded subsets do.
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol"
+    b" /Encoding << /Differences [126 /similar 163 /lessequal 174 /arrowright 180 /multiply"
+    b" 182 /partialdiff 186 /equivalence 187 /approxequal 217 /logicaland] >> >>",
+]
+
+
+def create_runs_pdf(
+    output_path: Path,
+    pages: list[list[Run]],
+    outline: list[tuple[str, int, float]] | None = None,
+) -> Path:
+    """Place text runs at exact coordinates in fonts F1-F5, with an optional flat outline.
+
+    Outline tuples are (title, page index, top y). Object layout: 1 catalog,
+    2 pages, 3-7 fonts, then a page and its content stream per page, then outlines.
+    """
+    outline = outline or []
+    page_ids = [8 + 2 * i for i in range(len(pages))]
+    outline_root = 8 + 2 * len(pages)
+    resources = b" /Resources << /Font << " + b" ".join(
+        b"/F%d %d 0 R" % (i + 1, i + 3) for i in range(len(_RUN_FONTS))
+    )
+    resources += b" >> >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R"
+        + (b" /Outlines %d 0 R" % outline_root if outline else b"")
+        + b" >>",
+        b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % i for i in page_ids) + b"]"
+        b" /Count %d >>" % len(pages),
+        *_RUN_FONTS,
+    ]
+    for page_id, runs in zip(page_ids, pages, strict=True):
+        content = b"".join(
+            b"BT /%s %g Tf %g %g Td <%s> Tj ET\n"
+            % (run.font.encode(), run.size, run.x, run.y, run.text.encode("latin-1").hex().encode())
+            for run in runs
+        )
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+            + resources
+            + b" /Contents %d 0 R >>" % (page_id + 1)
+        )
+        objects.append(_stream(content))
+    if outline:
+        first = outline_root + 1
+        last = outline_root + len(outline)
+        objects.append(
+            b"<< /Type /Outlines /First %d 0 R /Last %d 0 R /Count %d >>"
+            % (first, last, len(outline))
+        )
+        for i, (title, page, top) in enumerate(outline):
+            item = outline_root + 1 + i
+            links = b""
+            if i > 0:
+                links += b" /Prev %d 0 R" % (item - 1)
+            if i < len(outline) - 1:
+                links += b" /Next %d 0 R" % (item + 1)
+            objects.append(
+                b"<< /Title (%s) /Parent %d 0 R%s /Dest [%d 0 R /XYZ 72 %g null] >>"
+                % (title.encode("latin-1"), outline_root, links, page_ids[page], top)
+            )
+    return _write_raw_pdf(output_path, objects)
 
 
 def _stream(content: bytes) -> bytes:
