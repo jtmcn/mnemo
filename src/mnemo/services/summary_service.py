@@ -397,27 +397,34 @@ def render_recap(view: SummaryView) -> str:
         o = view.overview
         note = " — possibly stale" if view.overview_stale else ""
         parts.append(f"### Overview (through seq {o.through_sequence}){note}\n\n{o.content}")
-    skipped: list[str] = []
     for e in view.entries:
-        s = e.summary
-        a, b = s.start_sequence, s.end_sequence
-        heading = s.label if s.label.endswith(f"(seq {a}–{b})") else _span(s.label, a, b)
-        if e.stale:
-            heading += " — possibly stale"
-        if s.skipped:
-            skipped.append(heading)
-        else:
-            parts.append(f"### {heading}\n\n{s.content}")
+        if not e.summary.skipped:
+            parts.append(f"### {entry_heading(e)}\n\n{e.summary.content}")
+    parts.extend(recap_notes(view))
+    return "\n\n".join(parts) + "\n"
+
+
+def entry_heading(e: SummaryEntry) -> str:
+    s = e.summary
+    a, b = s.start_sequence, s.end_sequence
+    heading = s.label if s.label.endswith(f"(seq {a}–{b})") else _span(s.label, a, b)
+    return heading + " — possibly stale" if e.stale else heading
+
+
+def recap_notes(view: SummaryView) -> list[str]:
+    """Markdown blocks after the summaries: skipped, uncovered and stale units, position."""
+    notes: list[str] = []
+    skipped = [entry_heading(e) for e in view.entries if e.summary.skipped]
     if skipped:
-        parts.append("Skipped: " + "; ".join(skipped))
+        notes.append("Skipped: " + "; ".join(skipped))
     if view.uncovered:
-        parts.append("### Not yet summarized\n\n" + "\n".join(map(_unit_line, view.uncovered)))
+        notes.append("### Not yet summarized\n\n" + "\n".join(map(_unit_line, view.uncovered)))
     if view.stale:
-        parts.append("### Stale\n\n" + "\n".join(map(_unit_line, view.stale)))
+        notes.append("### Stale\n\n" + "\n".join(map(_unit_line, view.stale)))
     position_line = _position_line(view)
     if position_line is not None:
-        parts.append(position_line)
-    return "\n\n".join(parts) + "\n"
+        notes.append(position_line)
+    return notes
 
 
 def _check_kind(kind: str) -> None:

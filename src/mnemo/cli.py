@@ -30,6 +30,7 @@ from mnemo import __version__
 
 if TYPE_CHECKING:
     from mnemo.services.book_service import DuplicatePolicy, IntakeOutcome
+    from mnemo.services.summary_service import SummaryView
 
 
 def version_callback(value: bool) -> None:
@@ -777,12 +778,12 @@ app.add_typer(summary_app, name="summary")
 _KINDS = ("fiction", "nonfiction", "reference")
 
 
-def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str:
-    """Render the recap markdown, exiting 1 on bad input or an uncertain fiction position."""
+def _recap_view(book_id: str, kind: str, depth: int, through: int | None) -> SummaryView:
+    """Build the recap view, exiting 1 on bad input or an uncertain fiction position."""
     from typing import cast
 
     from mnemo.models import SummaryKind
-    from mnemo.services.summary_service import build_view, render_recap
+    from mnemo.services.summary_service import build_view
     from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
     from mnemo.storage.summaries import SummaryRepository
 
@@ -814,7 +815,13 @@ def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str
             "Pass --through or set the reading position."
         )
         raise typer.Exit(1)
-    return render_recap(view)
+    return view
+
+
+def _recap_text(book_id: str, kind: str, depth: int, through: int | None) -> str:
+    from mnemo.services.summary_service import render_recap
+
+    return render_recap(_recap_view(book_id, kind, depth, through))
 
 
 @summary_app.command("show")
@@ -834,11 +841,23 @@ def summary_export(
     book_id: Annotated[str, typer.Argument(help="6-character book ID")],
     kind: Annotated[str, typer.Option("--kind", help="fiction, nonfiction or reference")],
     output: Annotated[
-        Path | None, typer.Option("--output", "-o", help="Write to PATH instead of stdout")
+        Path | None,
+        typer.Option("--output", "-o", help="Write to PATH instead of stdout; .epub writes EPUB"),
     ] = None,
     through: Annotated[int | None, typer.Option(help="Recap through this chunk sequence")] = None,
 ) -> None:
-    """Export the stored recap as markdown."""
+    """Export the stored recap as markdown, or as EPUB when PATH ends in .epub."""
+    if output is not None and output.suffix.lower() == ".epub":
+        from mnemo.services.summary_epub import write_epub
+
+        view = _recap_view(book_id, kind, 1, through)
+        try:
+            write_epub(view, output)
+        except ValueError as e:
+            err_console.print(f"[red]Error:[/red] {escape(str(e))}")
+            raise typer.Exit(1) from e
+        console.print(f"[green]Wrote:[/green] {escape(str(output))}")
+        return
     text = _recap_text(book_id, kind, 1, through)
     if output is None:
         print(text)

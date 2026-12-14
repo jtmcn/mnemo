@@ -170,6 +170,7 @@ mnemo backup ~/mnemo-backup.tar.gz
 mnemo restore ~/mnemo-backup.tar.gz --force
 mnemo summary show 10b05d --kind fiction   # stored recap; --through N stops earlier
 mnemo summary export 10b05d --kind nonfiction -o ddia.md
+mnemo summary export 10b05d --kind fiction -o dune.epub   # .epub writes an e-book
 mnemo reading                         # reading positions and reference maps
 mnemo serve                           # MCP server over STDIO (blocks)
 ```
