@@ -134,18 +134,7 @@ def test_stale_marked_in_heading(conn, repos) -> None:
     assert "possibly stale" in page.content
 
 
-def test_no_chapters_raises(tmp_path: Path) -> None:
-    init_db(tmp_path / "m.db")
-    conn = get_connection(tmp_path / "m.db")
-    BookRepository(conn).add(Book(id=BOOK, title="Empty", file_hash="b" * 64))
-    view = build_view(
-        BOOK,
-        "fiction",
-        through=0,
-        book_repo=BookRepository(conn),
-        chunk_repo=ChunkRepository(conn),
-        summary_repo=SummaryRepository(conn),
-    )
-    conn.close()
+def test_no_summaries_raises(repos) -> None:
+    # Uncovered units alone would still make a notes page; that is not an e-book.
     with pytest.raises(ValueError, match="No summaries"):
-        build_epub(view)
+        build_epub(build_view(BOOK, "fiction", through=9, **repos))

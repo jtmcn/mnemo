@@ -45,11 +45,11 @@ def build_epub(view: SummaryView) -> epub.EpubBook:
         )
     for i, e in enumerate(x for x in view.entries if not x.summary.skipped):
         chapters.append(_chapter(f"s{i:04d}", e.summary.label, e.summary.content, stale=e.stale))
+    if not chapters:
+        raise ValueError(f"No summaries stored for {view.book.id} ({view.kind})")
     notes = recap_notes(view)
     if notes:
         chapters.append(_chapter("notes", "Coverage notes", "\n\n".join(notes)))
-    if not chapters:
-        raise ValueError(f"No summaries stored for {view.book.id} ({view.kind})")
 
     for c in chapters:
         book.add_item(c)
