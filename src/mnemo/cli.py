@@ -853,7 +853,7 @@ def summary_export(
         view = _recap_view(book_id, kind, 1, through)
         try:
             write_epub(view, output)
-        except ValueError as e:
+        except (ValueError, OSError) as e:
             err_console.print(f"[red]Error:[/red] {escape(str(e))}")
             raise typer.Exit(1) from e
         console.print(f"[green]Wrote:[/green] {escape(str(output))}")

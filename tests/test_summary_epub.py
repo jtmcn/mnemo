@@ -91,7 +91,7 @@ def test_round_trip_order_and_metadata(repos, tmp_path: Path) -> None:
     assert book.title == "Dune — fiction recap"
     assert book.authors == ["Frank Herbert"]
     sections = list(dict.fromkeys(b.section_path[0] for b in blocks))
-    assert sections == ["Overview", "Ch 1", "Ch 2"]
+    assert sections == ["Overview (through seq 6)", "Ch 1", "Ch 2"]
     text = "\n".join(b.content for b in blocks)
     assert "Paul & Jessica flee <at night>." in text
     assert "<em>fights</em>" in "\n".join(_docs(out))
@@ -138,3 +138,24 @@ def test_no_summaries_raises(repos) -> None:
     # Uncovered units alone would still make a notes page; that is not an e-book.
     with pytest.raises(ValueError, match="No summaries"):
         build_epub(build_view(BOOK, "fiction", through=9, **repos))
+
+
+def test_failed_write_raises_and_keeps_old_file(repos, tmp_path: Path) -> None:
+    _save(repos, "Ch 1", 0, 3, "early")
+    view = build_view(BOOK, "fiction", through=3, **repos)
+    with pytest.raises(OSError):
+        write_epub(view, tmp_path / "missing" / "recap.epub")
+    out = tmp_path / "recap.epub"
+    out.write_bytes(b"previous export")
+    with pytest.raises(OSError):
+        write_epub(view, tmp_path / "recap.epub" / "nested.epub")
+    assert out.read_bytes() == b"previous export"
+    write_epub(view, out)
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_summary_headings_sit_below_chapter_title(repos) -> None:
+    _save(repos, "Ch 1", 0, 3, "## Who appears\n\nPaul.")
+    page = build_epub(build_view(BOOK, "fiction", through=3, **repos)).toc[0]
+    assert page.content.startswith("<h1>Ch 1</h1>")
+    assert "<h2>Who appears</h2>" in page.content

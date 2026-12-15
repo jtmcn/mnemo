@@ -1189,6 +1189,16 @@ class TestSummaryCli:
         assert "No summaries" in result.stderr
         assert not out.exists()
 
+    def test_summary_export_epub_missing_dir_exits_1(self, tmp_path) -> None:
+        self._save()
+        out = tmp_path / "missing" / "recap.epub"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "nonfiction", "-o", str(out)]
+        )
+        assert result.exit_code == 1
+        assert "Wrote" not in result.output
+        assert not out.exists()
+
     def test_summary_export_epub_uncertain_fiction_position_exits_1(self, tmp_path) -> None:
         self.summary_repo.add_position(
             self.new_position(
