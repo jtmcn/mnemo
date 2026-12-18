@@ -27,11 +27,18 @@ def image_path(book_id: str, image_hash: str, media_type: str, db_path: Path | N
     return figures_dir(db_path) / book_id / f"{image_hash}.{ext}"
 
 
+def _intact(path: Path, digest: str, size: int) -> bool:
+    # Size first, so the usual intact file costs one stat plus one read.
+    if not path.is_file() or path.stat().st_size != size:
+        return False
+    return image_hash(path.read_bytes()) == digest
+
+
 def write_image(book_id: str, data: bytes, media_type: str, db_path: Path | None) -> str:
-    """Cache `data` unless it is already there; returns its sha256."""
+    """Cache `data` unless an intact copy is already there; returns its sha256."""
     digest = image_hash(data)
     path = image_path(book_id, digest, media_type, db_path)
-    if not path.exists():
+    if not _intact(path, digest, len(data)):
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_bytes(data)

@@ -448,3 +448,18 @@ def test_merge_prefers_a_current_reading_over_a_newer_stale_one() -> None:
     current = row("aaaaaa", "2026-12-01T00:00:00Z", stale=False)
     newer_stale = row("bbbbbb", "2026-12-18T00:00:00Z", stale=True)
     assert merge_previous([newer_stale, current], "bbbbbb")["graphics/a.png"] is current
+
+
+def test_reindex_repairs_a_corrupt_cached_image(tmp_path: Path) -> None:
+    from mnemo.services.figure_service import figure_images
+
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    fig = figures_of(book.id, db)[0]
+    path = image_path(book.id, fig.image_hash, fig.media_type, db)
+    path.write_bytes(b"garbage")
+
+    run_reindex([book.id], db)
+
+    assert path.read_bytes() == TWO_IMAGES["graphics/a.png"]
+    assert figure_images(figures_of(book.id, db)[0], db)
