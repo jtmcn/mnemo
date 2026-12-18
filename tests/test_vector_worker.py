@@ -103,6 +103,18 @@ def test_round_trip_add_query_count_delete(
     store.close()
 
 
+def test_delete_ids_through_worker(
+    make_worker: Callable[[float], VectorWorker], cfg: VectorConfig
+) -> None:
+    store = RemoteVectorStore(make_worker(300.0), cfg)
+    _add_three(store)
+    store.delete_ids(["c1", "missing"])
+    store.delete_ids([])
+    assert store.count() == 2
+    assert [r["id"] for r in store.query(_unit(1), n_results=3)].count("c1") == 0
+    store.close()
+
+
 def test_worker_starts_lazily_and_stops_when_idle(
     make_worker: Callable[[float], VectorWorker], cfg: VectorConfig
 ) -> None:

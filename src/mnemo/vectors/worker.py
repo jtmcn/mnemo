@@ -22,12 +22,12 @@ from mnemo.vectors.config import VectorConfig
 if TYPE_CHECKING:
     from mnemo.vectors.store import QueryResult, VectorStore
 
-VectorMethod = Literal["add", "query", "delete_by_book", "count"]
+VectorMethod = Literal["add", "query", "delete_by_book", "delete_ids", "count"]
 
 _METHODS: frozenset[str] = frozenset(get_args(VectorMethod))
 _HEADER = struct.Struct("!I")
 _STOP_TIMEOUT = 10.0
-_WRITE_METHODS: frozenset[str] = frozenset({"add", "delete_by_book"})
+_WRITE_METHODS: frozenset[str] = frozenset({"add", "delete_by_book", "delete_ids"})
 _DB_FILES = ("chroma.sqlite3", "chroma.sqlite3-wal")
 # (mtime_ns, size) per file in _DB_FILES, None when absent.
 DbSignature = tuple[tuple[int, int] | None, ...]
@@ -240,6 +240,9 @@ class RemoteVectorStore:
 
     def delete_by_book(self, book_id: str) -> int:
         return int(self._worker.call(self._config, "delete_by_book", book_id))
+
+    def delete_ids(self, ids: list[str]) -> None:
+        self._worker.call(self._config, "delete_ids", ids)
 
     def count(self, book_id: str | None = None) -> int:
         return int(self._worker.call(self._config, "count", book_id))

@@ -154,6 +154,11 @@ class VectorStore:
 
         return count
 
+    def delete_ids(self, ids: list[str]) -> None:
+        """Delete vectors by id; unknown ids are ignored."""
+        if ids:
+            self.collection.delete(ids=ids)
+
     def count(self, book_id: str | None = None) -> int:
         """Count vectors, optionally filtered by book.
 
