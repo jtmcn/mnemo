@@ -92,6 +92,8 @@ def _header(f: Figure, rows: int) -> str:
         f"Kind: {f.kind}",
         f"Status: {figure_service.status_of(f)}",
     ]
+    if f.caption:
+        lines.append(f"Caption: {f.caption}")
     if f.rendered:
         lines += ["", "Saved transcription:", f.rendered]
     lines += ["", f"Images follow: the whole figure, then {rows} enlarged row(s)."]

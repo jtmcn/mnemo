@@ -30,13 +30,17 @@ def render_text(
     description: str,
     transcription: Transcription | None,
     confidence: Confidence,
+    caption: str = "",
 ) -> str:
-    """The chunk text of a transcribed figure."""
+    """The chunk text of a transcribed figure, with its printed caption."""
     if kind != "notation" or transcription is None:
-        return f"{label} [{kind}] {description}"
+        text = f"{label} [{kind}] {description}"
+        return f"{text} {caption}" if caption else text
     clefs = "/".join(dict.fromkeys(s.clef for s in transcription.staves))
     key = f", {description.strip()}" if description.strip() else ""
     lines = [f"{label} [notation: {clefs} clef{key}; confidence {confidence}]"]
+    if caption:
+        lines.append(caption)
     lines += [_event_line(e) for e in transcription.events]
     labels = [x for e in transcription.events for x in e.labels]
     if labels:

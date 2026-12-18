@@ -376,3 +376,28 @@ def test_figure_images_first_is_original_then_rows(db: Lib) -> None:
     images = figure_images(fig, db.path)
 
     assert images == [fit(original), *figure_rows(original)]
+
+
+CAPTIONED = (
+    '<p>Intro.</p><p class="figure"><strong>Figure 3-1</strong></p>'
+    '<p class="image"><img src="graphics/a.png"/></p>'
+    '<p class="caption">Shell voicings in C</p><p>After.</p>'
+)
+
+
+def test_caption_kept_in_saved_text_and_searchable(tmp_path: Path) -> None:
+    lib = build(tmp_path, CAPTIONED, {"graphics/a.png": png(200, 120)})
+    fig = first_figure(lib)
+    assert fig.caption == "Shell voicings in C"
+    save_notes(lib, fig.id, kind="diagram", description="Four chords.", confidence="high")
+    chunk = lib.chunks()[fig.sequences[0]]
+    assert chunk.content == "Figure 3-1 [diagram] Four chords. Shell voicings in C"
+    conn = lib.conn()
+    try:
+        hits = ChunkRepository(conn).search_fts("voicings", book_id=lib.book.id)
+    finally:
+        conn.close()
+    assert any(r.id == chunk.id for r in hits)
+    save_notes(lib, fig.id)
+    lines = lib.chunks()[fig.sequences[0]].content.splitlines()
+    assert lines[1] == "Shell voicings in C" and lines[2].startswith("D-7:")

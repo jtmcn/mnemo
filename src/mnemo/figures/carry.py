@@ -83,6 +83,7 @@ def build_figures(
             height=image.height,
             media_type=image.media_type,
             label=image.label,
+            caption=image.caption,
             section_path=block.section_path,
             sequences=[chunk.sequence],
         )

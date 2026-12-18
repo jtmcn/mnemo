@@ -129,7 +129,7 @@ def save_transcription(
     if fig is None or fig.book_id != book_id:
         raise FigureError(f"Figure {figure_id} not found in book {book_id}")
     parsed, conf = _validated(kind, description, transcription, confidence)
-    rendered = render_text(fig.label, kind, description.strip(), parsed, conf)
+    rendered = render_text(fig.label, kind, description.strip(), parsed, conf, fig.caption)
     content_type = ContentType.NOTATION if kind == "notation" else ContentType.FIGURE
 
     try:

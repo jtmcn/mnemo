@@ -10,7 +10,10 @@ import pytest
 from mnemo.models import Book
 from mnemo.storage import Figure, FigureRepository
 from mnemo.storage.database import get_connection, init_db
-from mnemo.storage.migrations import _migration_012_add_figures
+from mnemo.storage.migrations import (
+    _migration_012_add_figures,
+    _migration_013_add_figure_caption,
+)
 from mnemo.storage.repository import BookRepository
 
 
@@ -94,11 +97,12 @@ def test_save_transcription_clears_stale(conn):
     assert got.prompt_version == "transcribe-figures/1"
 
 
-def test_migration_012_matches_fresh_schema(tmp_path: Path):
+def test_migrations_012_and_013_match_fresh_schema(tmp_path: Path):
     init_db(tmp_path / "fresh.db")
     legacy = sqlite3.connect(tmp_path / "legacy.db")
     legacy.execute("CREATE TABLE books (id TEXT PRIMARY KEY)")
     _migration_012_add_figures(legacy)
+    _migration_013_add_figure_caption(legacy)
 
     def shape(c: sqlite3.Connection):
         return (
@@ -110,3 +114,32 @@ def test_migration_012_matches_fresh_schema(tmp_path: Path):
     with sqlite3.connect(tmp_path / "fresh.db") as fresh:
         assert shape(legacy) == shape(fresh)
     legacy.close()
+
+
+def test_caption_round_trips(conn):
+    repo = FigureRepository(conn)
+    fig = make_figure(caption="Shell voicings")
+    repo.add_many([fig])
+    got = repo.get(fig.id)
+    assert got is not None and got.caption == "Shell voicings"
+
+
+def test_init_db_adds_caption_to_a_v12_library(tmp_path: Path):
+    db = tmp_path / "m.db"
+    init_db(db)
+    with sqlite3.connect(db) as c:
+        c.execute("ALTER TABLE figures DROP COLUMN caption")
+        c.execute("UPDATE schema_version SET version = 12")
+        c.execute(
+            "INSERT INTO books (id, title, authors, file_hash, structure_source, added_at) "
+            "VALUES ('abc123', 'T', '[]', 'h', 'toc', '2026-01-01')"
+        )
+        c.execute(
+            "INSERT INTO figures (id, book_id, href, image_hash, width, height, media_type, "
+            "label, section_path, sequences) VALUES "
+            "('f1', 'abc123', 'a.png', 'h', 1, 1, 'image/png', 'Figure 1', '[]', '[0]')"
+        )
+    init_db(db)
+    with sqlite3.connect(db) as c:
+        assert c.execute("SELECT caption FROM figures").fetchall() == [("",)]
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (13,)

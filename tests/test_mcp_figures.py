@@ -143,3 +143,16 @@ def test_save_tool_rejects_bad_book_id(db: Lib, book_id: str) -> None:
     finally:
         conn.close()
     assert out.startswith("Error: book_id")
+
+
+def test_get_figure_header_shows_caption(tmp_path: Path) -> None:
+    from tests.test_figure_service import CAPTIONED
+    from tests.test_figures_ingest import png
+
+    lib = build(tmp_path, CAPTIONED, {"graphics/a.png": png(200, 120)})
+    conn = lib.conn()
+    try:
+        parts = _get_figure_impl(lib.book.id, "Figure 3-1", conn=conn, db_path=lib.path)
+    finally:
+        conn.close()
+    assert isinstance(parts[0], str) and "Caption: Shell voicings in C" in parts[0]

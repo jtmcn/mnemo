@@ -149,6 +149,13 @@ CREATE INDEX IF NOT EXISTS idx_figures_book ON figures(book_id);
     )
 
 
+def _migration_013_add_figure_caption(conn: sqlite3.Connection) -> None:
+    """Add caption to figures; a fresh schema already has it."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(figures)")}
+    if cols and "caption" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN caption TEXT NOT NULL DEFAULT ''")
+
+
 # Ordered list of (version_number, migration_function)
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001_add_epub_path),
@@ -163,9 +170,10 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (10, _migration_010_add_overview_fingerprint),
     (11, _migration_011_add_position_fingerprint),
     (12, _migration_012_add_figures),
+    (13, _migration_013_add_figure_caption),
 ]
 
-LATEST_VERSION: int = MIGRATIONS[-1][0]  # 12
+LATEST_VERSION: int = MIGRATIONS[-1][0]  # 13
 
 # --- Version helpers ---
 

@@ -346,3 +346,38 @@ def test_reindex_report_counts_only_newly_stale_summaries(tmp_path: Path) -> Non
     [row] = run_reindex([book.id], db).rows
 
     assert row.stale_summaries == 1
+
+
+def test_caption_survives_save_and_reindex(tmp_path: Path) -> None:
+    from mnemo.services.figure_service import save_transcription
+
+    html = (
+        '<p>Intro.</p><p class="figure"><strong>Figure 3-1</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="caption">Shell voicings in C</p><p>After.</p>'
+    )
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", html, {"graphics/a.png": png(200, 120)}), db)
+    [fig] = figures_of(book.id, db)
+    conn = get_connection(db)
+    try:
+        save_transcription(
+            conn,
+            book.id,
+            fig.id,
+            kind="photo",
+            description="A piano.",
+            transcription=None,
+            confidence="high",
+            transcribed_by="t",
+            prompt_version="p",
+            embed=False,
+            chroma_path=None,
+        )
+    finally:
+        conn.close()
+    run_reindex([book.id], db)
+    [after] = figures_of(book.id, db)
+    assert after.caption == "Shell voicings in C"
+    chunk = chunk_at(book.id, after.sequences[0], db)
+    assert chunk.content == "Figure 3-1 [photo] A piano. Shell voicings in C"
