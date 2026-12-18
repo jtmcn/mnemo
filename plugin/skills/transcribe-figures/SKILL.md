@@ -45,7 +45,8 @@ original is for layout: which rows belong together, and any printed labels.
 ### 4. Save as you go
 
 Call `save_figure_transcription` right after each figure, before opening the
-next.
+next. Its `figure_id` is the id from `list_figures` or the `get_figure` header,
+not the label.
 
 - **Notation:** `kind` `"notation"`, a `description` that is the key name (e.g.
   `"C major"`), and `transcription` (schema below). `confidence` defaults to the

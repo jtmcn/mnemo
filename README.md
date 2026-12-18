@@ -162,8 +162,8 @@ rm -rf ~/.mnemo/chroma && mnemo reindex
   bookmarks at all gains sections from numbered headings. Existing PDFs pick
   these up only after `mnemo reindex`.
 - **5.7.0** extracts figures from every EPUB; see [Figures](#figures). Books
-  gain figure chunks at their next `mnemo reindex`, and saved outlines on
-  illustrated books go stale.
+  gain figure chunks at their next `mnemo reindex`. On illustrated books saved
+  outlines go stale, and so do reading positions whose last chunk changed.
 
 ## CLI
 
@@ -372,12 +372,15 @@ each figure as it goes.
 Every EPUB gains figure chunks at its next ingest or `mnemo reindex`; nothing
 runs at upgrade. On an illustrated book the figure markers leave the prose
 chunks, so chunk boundaries and sequence numbers shift from the first figure on.
-Saved outlines and overviews on such books go stale, and the reindex report
-lists them with the number of figures gained. Reindex a book with a saved outline
-only when you want its figures.
+Saved outlines and overviews on such books go stale, as do reading positions
+whose last chunk changed. The reindex report lists the stale summaries, and with
+`--verbose` or `--json` each book's figure count. Reindex a book with a saved
+outline only when you want its figures.
 
 Images are cached at `~/.mnemo/figures/<book_id>/` (next to the database), about
-the size of the book's images.
+the size of the book's images. `mnemo backup` leaves the cache out; after a
+restore, `mnemo reindex --book <id>` rebuilds it. Transcriptions live in the
+database, so they are backed up.
 
 ## Data
 
