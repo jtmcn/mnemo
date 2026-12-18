@@ -151,7 +151,8 @@ def test_save_replaces_vector(
 ) -> None:
     fig = first_figure(db)
     chunk_id = db.chunks()[fig.sequences[0]].id
-    memory_vectors.add([chunk_id], [[0.0, 1.0]], [{"content_type": "figure"}], ["old"])
+    old = {"content_type": "figure", "book_id": db.book.id}
+    memory_vectors.add([chunk_id], [[0.0, 1.0]], [old], ["old"])
 
     line = save_notes(db, fig.id, embed=True)
 
@@ -160,6 +161,15 @@ def test_save_replaces_vector(
     assert hit["metadata"]["book_id"] == db.book.id
     assert hit["document"] is not None and "D-7: F3 A3 C4 E4" in hit["document"]
     assert "vector replaced" in line
+
+
+def test_save_to_unembedded_book_adds_no_vector(
+    db: Lib, memory_vectors: MemoryVectors, fixed_embedder: FixedEmbedder
+) -> None:
+    line = save_notes(db, first_figure(db).id, embed=True)
+
+    assert memory_vectors.count() == 0
+    assert "vector not updated (book not embedded)" in line
 
 
 def test_save_without_endpoint_leaves_vector(db: Lib, memory_vectors: MemoryVectors) -> None:

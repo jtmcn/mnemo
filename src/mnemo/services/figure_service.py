@@ -195,6 +195,9 @@ def _replace_vectors(
     try:
         store = open_store(VectorConfig(persist_path=chroma_path))
         try:
+            # A vector here would make an unembedded book look embedded.
+            if store.count(fig.book_id) == 0:
+                return "vector not updated (book not embedded)"
             store.delete_ids([c.id for c in chunks])
             if keep:
                 store.add(
