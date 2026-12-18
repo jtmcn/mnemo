@@ -82,6 +82,13 @@ def test_event_without_symbol_uses_bar():
     assert "bar 3: melody A5 G5" in render_text("F", "notation", "G major", t, "high")
 
 
+@pytest.mark.parametrize("description", ["", "  "])
+def test_notation_header_without_description(description):
+    t = _t(FigureEvent(bar=1, chord_notes=["C3"], confidence="high"))
+    header = render_text("Figure 7-2", "notation", description, t, "high").splitlines()[0]
+    assert header == "Figure 7-2 [notation: bass clef; confidence high]"
+
+
 def test_diagram_and_photo_render_one_line():
     assert (
         render_text("Figure 3-3", "diagram", "Cycle of fifths: C F Bb", None, "high")

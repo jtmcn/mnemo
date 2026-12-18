@@ -35,7 +35,8 @@ def render_text(
     if kind != "notation" or transcription is None:
         return f"{label} [{kind}] {description}"
     clefs = "/".join(dict.fromkeys(s.clef for s in transcription.staves))
-    lines = [f"{label} [notation: {clefs} clef, {description}; confidence {confidence}]"]
+    key = f", {description.strip()}" if description.strip() else ""
+    lines = [f"{label} [notation: {clefs} clef{key}; confidence {confidence}]"]
     lines += [_event_line(e) for e in transcription.events]
     labels = [x for e in transcription.events for x in e.labels]
     if labels:
