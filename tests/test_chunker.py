@@ -947,3 +947,35 @@ class TestUndersizedMerging:
 
     def test_only_blank_blocks_give_no_chunks(self):
         assert Chunker().chunk("a1b2c3", [_block(""), _block("  \n ")]) == []
+
+
+def test_figure_block_is_its_own_chunk_even_when_tiny():
+    blocks = [
+        ContentBlock("Intro prose " * 5, section_path=["Ch 3"]),
+        ContentBlock("Figure 3-2 [figure, not yet transcribed]", ContentType.FIGURE, ["Ch 3"]),
+        ContentBlock("More prose " * 5, section_path=["Ch 3"]),
+    ]
+    chunks = Chunker().chunk("abc123", blocks)
+    assert [c.content_type for c in chunks] == [
+        ContentType.TEXT,
+        ContentType.FIGURE,
+        ContentType.TEXT,
+    ]
+    assert chunks[1].content == "Figure 3-2 [figure, not yet transcribed]"
+    assert chunks[1].lead_in == 0
+
+
+def test_short_prose_never_leads_into_a_notation_chunk():
+    notation = "Figure 7-2 [notation]\n" + "D-7: F3 A3 C4 E4\n" * 30
+    blocks = [
+        ContentBlock("Look at figure 7-2.", section_path=["Ch 7"]),
+        ContentBlock(notation, ContentType.NOTATION, ["Ch 7"]),
+    ]
+    chunks = Chunker().chunk("abc123", blocks)
+    assert [c.content_type for c in chunks] == [ContentType.TEXT, ContentType.NOTATION]
+    assert chunks[1].content == notation
+
+
+def test_adjacent_figures_stay_separate():
+    blocks = [ContentBlock(f"Figure 3-{i}", ContentType.FIGURE, ["Ch 3"]) for i in (1, 2)]
+    assert len(Chunker().chunk("abc123", blocks)) == 2

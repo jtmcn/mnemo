@@ -7,6 +7,19 @@ from dataclasses import dataclass, field
 from mnemo.models import ContentType
 
 
+@dataclass(frozen=True)
+class FigureImage:
+    """A raster figure pulled from a document, with its label and caption."""
+
+    href: str
+    data: bytes
+    media_type: str
+    width: int
+    height: int
+    label: str
+    caption: str
+
+
 @dataclass
 class ContentBlock:
     """Intermediate representation of parsed document content.
@@ -20,6 +33,7 @@ class ContentBlock:
         section_path: Hierarchical path to this content (e.g., ["Chapter 1", "Section 1.1"])
         language: Programming language for code blocks (e.g., "python")
         source_file: Source identifier (EPUB item href, page number, etc.)
+        figure: The image behind a FIGURE or NOTATION block, if any
     """
 
     content: str
@@ -27,3 +41,4 @@ class ContentBlock:
     section_path: list[str] = field(default_factory=list)
     language: str | None = None
     source_file: str = ""
+    figure: FigureImage | None = None

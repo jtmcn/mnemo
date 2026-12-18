@@ -183,9 +183,15 @@ class Chunker:
             ContentType.TABLE,
         )
 
+    @staticmethod
+    def _is_figure_type(content_type: ContentType) -> bool:
+        return content_type in (ContentType.FIGURE, ContentType.NOTATION)
+
     def _drafts_for(self, block: ContentBlock) -> list[_Draft]:
         """One draft per block, or several for TEXT over max_tokens."""
         tokens = count_tokens(block.content)
+        if self._is_figure_type(block.content_type):
+            return [self._draft(block, block.content, tokens, whole=True)]
         if self._is_atomic_type(block.content_type):
             tiny = tokens < _TINY_ATOMIC_TOKENS or "\n" not in block.content.strip()
             return [self._draft(block, block.content, tokens, whole=not tiny)]
@@ -211,7 +217,11 @@ class Chunker:
 
     def _popped_lead(self, drafts: list[_Draft], block: ContentBlock) -> _Draft | None:
         """Pop and return an undersized last draft that TEXT `block` can't join whole."""
-        if not drafts or self._is_atomic_type(block.content_type):
+        if (
+            not drafts
+            or self._is_atomic_type(block.content_type)
+            or self._is_figure_type(block.content_type)
+        ):
             return None
         prev = drafts[-1]
         same, deeper = self._relation(prev, block.section_path)
@@ -228,7 +238,7 @@ class Chunker:
         return path == prev.section_path, len(path) > depth and path[:depth] == prev.section_path
 
     def _should_merge(self, prev: _Draft, draft: _Draft) -> bool:
-        if prev.whole:
+        if prev.whole or self._is_figure_type(draft.content_type):
             return False
         same, deeper = self._relation(prev, draft.section_path)
         if not (same or deeper):

@@ -28,6 +28,8 @@ class ContentType(StrEnum):
     - DIAGRAM: ASCII diagrams and visual representations
     - MATH: Mathematical formulas and expressions
     - TABLE: Tabular data converted to searchable text
+    - FIGURE: An image not yet transcribed; one chunk per figure
+    - NOTATION: A figure transcribed to text (e.g. music notation)
     """
 
     TEXT = "text"
@@ -35,6 +37,8 @@ class ContentType(StrEnum):
     DIAGRAM = "diagram"
     MATH = "math"
     TABLE = "table"
+    FIGURE = "figure"
+    NOTATION = "notation"
 
 
 BACKMATTER_SECTIONS = frozenset(
