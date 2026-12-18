@@ -25,7 +25,7 @@ _SAVED_FIELDS = (
 
 
 def merge_previous(rows: Iterable[Figure], survivor_id: str) -> dict[str, Figure]:
-    """One previous row per href: the transcribed one, the newer if both, else the survivor's."""
+    """One previous row per href: transcribed, then current, then newer, then the survivor's."""
     kept: dict[str, Figure] = {}
     for row in rows:
         old = kept.get(row.href)
@@ -34,8 +34,14 @@ def merge_previous(rows: Iterable[Figure], survivor_id: str) -> dict[str, Figure
     return kept
 
 
-def _rank(f: Figure, survivor_id: str) -> tuple[bool, str, bool, str]:
-    return (f.rendered is not None, f.transcribed_at or "", f.book_id == survivor_id, f.id)
+def _rank(f: Figure, survivor_id: str) -> tuple[bool, bool, str, bool, str]:
+    return (
+        f.rendered is not None,
+        not f.stale,
+        f.transcribed_at or "",
+        f.book_id == survivor_id,
+        f.id,
+    )
 
 
 def apply_saved(blocks: list[ContentBlock], kept: dict[str, Figure]) -> list[ContentBlock]:

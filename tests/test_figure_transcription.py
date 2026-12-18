@@ -97,7 +97,7 @@ def test_diagram_and_photo_render_one_line():
     assert render_text("Image 1", "photo", "A piano.", None, "high") == ("Image 1 [photo] A piano.")
 
 
-@pytest.mark.parametrize("bad", ["H4", "C", "Cb#4", "c4", "C44"])
+@pytest.mark.parametrize("bad", ["H4", "C", "Cb#4", "c4", "C44", "C4\n", "C\u0664"])
 def test_bad_note_rejected(bad):
     with pytest.raises(ValidationError):
         FigureEvent(bar=1, chord_notes=[bad], confidence="high")

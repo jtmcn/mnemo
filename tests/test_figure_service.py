@@ -411,3 +411,10 @@ def test_unreadable_cache_file_gives_reindex_hint(db: Lib) -> None:
         figure_images(fig, db.path)
     assert "Figure 3-1" in str(err.value)
     assert str(err.value).endswith(f"run mnemo reindex --book {db.book.id}")
+
+
+def test_save_rejects_kind_unknown(db: Lib) -> None:
+    fig = first_figure(db)
+    with pytest.raises(FigureError, match="unknown"):
+        save_notes(db, fig.id, kind="unknown", description="x", confidence="low")
+    assert first_figure(db).transcribed_at is None

@@ -9,13 +9,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from mnemo.models import Confidence
 
-NOTE_RE = re.compile(r"^[A-G](#|##|b|bb)?-?\d$")
+NOTE_RE = re.compile(r"[A-G](#|##|b|bb)?-?[0-9]")
 _RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2}
 
 
 def _check_notes(notes: list[str]) -> list[str]:
     for note in notes:
-        if not NOTE_RE.match(note):
+        if not NOTE_RE.fullmatch(note):
             raise ValueError(f"not a note name: {note!r}")
     return notes
 

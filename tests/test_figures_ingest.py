@@ -423,3 +423,28 @@ def test_save_during_reindex_is_not_lost(tmp_path: Path, monkeypatch: pytest.Mon
     assert after.id == target.id and after.transcribed_at is not None
     assert after.rendered == "Figure 3-1 [diagram] Saved mid-reindex."
     assert chunk_at(book.id, after.sequences[0], db).content == after.rendered
+
+
+def test_merge_prefers_a_current_reading_over_a_newer_stale_one() -> None:
+    from mnemo.figures.carry import merge_previous
+
+    def row(book_id: str, at: str, stale: bool) -> Figure:
+        return Figure(
+            id=f"{book_id}-fig",
+            book_id=book_id,
+            href="graphics/a.png",
+            image_hash="h",
+            width=1,
+            height=1,
+            media_type="image/png",
+            label="Figure 1",
+            section_path=[],
+            sequences=[0],
+            rendered="text",
+            transcribed_at=at,
+            stale=stale,
+        )
+
+    current = row("aaaaaa", "2026-12-01T00:00:00Z", stale=False)
+    newer_stale = row("bbbbbb", "2026-12-18T00:00:00Z", stale=True)
+    assert merge_previous([newer_stale, current], "bbbbbb")["graphics/a.png"] is current

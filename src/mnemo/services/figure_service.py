@@ -93,9 +93,9 @@ def _validated(
     confidence: Confidence | None,
 ) -> tuple[Transcription | None, Confidence]:
     # Callers may pass any string; a bad literal in the row would break loading the book's figures.
-    if kind not in get_args(FigureKind):
-        kinds = ", ".join(get_args(FigureKind))
-        raise FigureError(f"Unknown kind: {kind!r} (expected one of {kinds})")
+    kinds = [k for k in get_args(FigureKind) if k != "unknown"]
+    if kind not in kinds:
+        raise FigureError(f"Unknown kind: {kind!r} (expected one of {', '.join(kinds)})")
     if confidence is not None and confidence not in get_args(Confidence):
         raise FigureError(f"Unknown confidence: {confidence!r} (expected high, medium or low)")
     if kind == "notation":
