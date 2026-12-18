@@ -36,7 +36,7 @@ from mnemo.parsing.models import ContentBlock, FigureImage
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ebooklib.epub import EpubBook
 
@@ -368,20 +368,20 @@ class _Figures:
         return _Raster(href, data, media_type, width, height)
 
 
-def _marker(tag: Tag) -> tuple[str, bool] | None:
-    """A figure label in tag, and whether the label is all of tag's text."""
+def _marker(tag: Tag) -> tuple[str, str, bool] | None:
+    """A figure label in tag, any caption with it, and whether tag holds only those."""
     if tag.name == "img" or tag.find("img"):
         return None
     text = _normalize_text(tag.get_text(" "))
     if not text:
         return None
     if "figure" in tag.get_attribute_list("class"):
-        return text, True
+        return *_caption_parts(text), True
     match = _MARKER_RE.match(text)
     if not match:
         return None
     label = match.group(0).rstrip(".:")
-    return label, label == text.rstrip(".:")
+    return label, "", label == text.rstrip(".:")
 
 
 def _caption_parts(caption: str) -> tuple[str, str]:
@@ -399,6 +399,20 @@ def _caption(tag: Tag) -> str:
     if tag.find("img"):
         return ""
     return _normalize_text(tag.get_text(" "))
+
+
+def _caption_below(following: list[Tag]) -> str:
+    """A "Figure 4-1. Text" caption in any tag (O'Reilly's h6), unless an image follows it."""
+    if not following or following[0].name == "img" or following[0].find("img"):
+        return ""
+    text = _normalize_text(following[0].get_text(" "))
+    match = _MARKER_RE.match(text)
+    # Caption punctuation after the number keeps prose ("Figure 4-1 shows") out.
+    if not match or not (match.group(0).endswith((".", ":")) or text[match.end() :][:1] in ".:"):
+        return ""
+    if len(following) > 1 and (following[1].name == "img" or following[1].find("img")):
+        return ""
+    return text
 
 
 def _tag_siblings(tag: Tag, before: bool, limit: int) -> list[Tag]:
@@ -439,6 +453,7 @@ def _extract_blocks_from_element(
     source_file: str,
     default_language: str | None,
     figures: _Figures | None = None,
+    outer: Callable[[Tag], tuple[str, str] | None] | None = None,
 ) -> list[ContentBlock]:
     """Extract content blocks from an HTML element.
 
@@ -452,6 +467,7 @@ def _extract_blocks_from_element(
         source_file: Source EPUB item href
         default_language: Default language for untagged code
         figures: Book-wide figure state; None extracts no figures
+        outer: The enclosing call's figure-label lookup, for an image alone in this element
 
     Returns:
         List of ContentBlock items
@@ -460,8 +476,8 @@ def _extract_blocks_from_element(
     current_text_parts: list[str] = []
     # The element each buffered part came from, so a figure marker can be taken back out.
     part_sources: list[Tag | None] = []
-    # Element -> (TEXT block it was flushed into, parts in that block).
-    flushed: dict[int, tuple[ContentBlock, int]] = {}
+    # Element -> (TEXT block it was flushed into, that block's parts and their sources).
+    flushed: dict[int, tuple[ContentBlock, list[str], list[Tag | None]]] = {}
     used_captions: set[int] = set()
 
     def buffer(text: str, source: Tag | None) -> None:
@@ -473,9 +489,10 @@ def _extract_blocks_from_element(
             text = _normalize_text(" ".join(current_text_parts))
             if text:
                 emit(text, ContentType.TEXT)
-                for source in part_sources:
+                parts, sources = list(current_text_parts), list(part_sources)
+                for source in sources:
                     if source is not None:
-                        flushed[id(source)] = (blocks[-1], len(part_sources))
+                        flushed[id(source)] = (blocks[-1], parts, sources)
             current_text_parts.clear()
             part_sources.clear()
 
@@ -484,12 +501,20 @@ def _extract_blocks_from_element(
             if source is marker:
                 del current_text_parts[i], part_sources[i]
                 return
-        block, parts = flushed.get(id(marker), (None, 0))
-        if parts == 1 and any(b is block for b in blocks):
+        entry = flushed.pop(id(marker), None)
+        if entry is None:
+            return
+        block, parts, sources = entry
+        i = next(i for i, source in enumerate(sources) if source is marker)
+        del parts[i], sources[i]
+        text = _normalize_text(" ".join(parts))
+        if text:
+            block.content = text
+        else:
             blocks[:] = [b for b in blocks if b is not block]
 
-    def figure_labels(holder: Tag) -> tuple[str, str]:
-        label = ""
+    def sibling_labels(holder: Tag) -> tuple[str, str] | None:
+        label, caption = "", ""
         for sibling in _marker_candidates(holder, used_captions):
             above = _caption(sibling)
             if above:
@@ -498,17 +523,31 @@ def _extract_blocks_from_element(
                 return _caption_parts(above)
             found = _marker(sibling)
             if found:
-                label, whole = found
+                label, caption, whole = found
                 if whole:
                     unbuffer(sibling)
                 break
-        caption = ""
-        following = _tag_siblings(holder, before=False, limit=1)
-        if following:
-            caption = _caption(following[0])
-            if caption:
-                used_captions.add(id(following[0]))
-        return (label, caption) if label else _caption_parts(caption)
+        following = _tag_siblings(holder, before=False, limit=2)
+        below = _caption(following[0]) if following else ""
+        if not below and not label:
+            below = _caption_below(following)
+        if below:
+            used_captions.add(id(following[0]))
+        if label:
+            return label, " ".join(filter(None, (caption, below)))
+        return _caption_parts(below) if below else None
+
+    def figure_labels(holder: Tag) -> tuple[str, str] | None:
+        """(label, caption) from holder's siblings, else from around this element."""
+        found = sibling_labels(holder)
+        if found is not None or outer is None:
+            return found
+        alone = not any(
+            _normalize_text(c.get_text(" ") if isinstance(c, Tag) else str(c))
+            for c in element.children
+            if c is not holder
+        )
+        return outer(element) if alone else None
 
     def emit_figure(figures: _Figures, raster: _Raster, label: str, caption: str) -> None:
         path = cursor.label()
@@ -538,7 +577,7 @@ def _extract_blocks_from_element(
         rasters = {id(img): figures.raster(img, source_file) for img in imgs}
         if not any(rasters.values()):
             return False
-        label, caption = figure_labels(holder)
+        label, caption = figure_labels(holder) or ("", "")
         for node in [holder] if holder.name == "img" else holder.descendants:
             raster = rasters.get(id(node))
             if raster is not None:
@@ -632,7 +671,7 @@ def _extract_blocks_from_element(
             if anchored is not None:
                 nested.enter(anchored)
             nested_blocks = _extract_blocks_from_element(
-                child, nested, source_file, default_language, figures
+                child, nested, source_file, default_language, figures, figure_labels
             )
             blocks.extend(nested_blocks)
             if nested_blocks:

@@ -381,3 +381,84 @@ def test_roman_numeral_plate_is_a_label(tmp_path: Path) -> None:
     assert [(b.content_type, b.content) for b in blocks] == [
         (ContentType.FIGURE, "Plate IV [figure, not yet transcribed]"),
     ]
+
+
+def texts(blocks: list[ContentBlock]) -> list[str]:
+    return [b.content for b in blocks if b.content_type == ContentType.TEXT]
+
+
+def test_oreilly_heading_caption_labels_the_image(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p>Before.</p><figure><div class="figure"><img src="graphics/a.png"/>'
+        '<h6><span class="label">Figure 4-1. </span>Caption</h6></div></figure><p>After.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    (fig,) = figures(blocks)
+    assert fig.figure is not None
+    assert (fig.figure.label, fig.figure.caption) == ("Figure 4-1", "Caption")
+    assert texts(blocks) == ["Before.", "After."]
+    assert all(b.section_path == ["Chapter 3"] for b in blocks)
+
+
+def test_next_figures_marker_after_an_image_is_not_its_caption(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p><img src="graphics/a.png"/></p><p class="figure">Figure 3-2.</p>'
+        '<p><img src="graphics/b.png"/></p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Image 1", "Figure 3-2"]
+    assert texts(blocks) == []
+
+
+def test_prose_after_an_image_naming_a_figure_stays_prose(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p><img src="graphics/a.png"/></p><p>Figure 3-2 shows the ring.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Image 1"]
+    assert texts(blocks) == ["Figure 3-2 shows the ring."]
+
+
+def test_marker_outside_the_images_wrapper_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p>Before.</p><p class="figure">Figure 5-1</p>'
+        '<div class="image"><p><img src="graphics/a.png"/></p></div><p>After.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Figure 5-1"]
+    assert texts(blocks) == ["Before.", "After."]
+
+
+def test_figcaption_outside_the_images_wrapper_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<figure><div><img src="graphics/a.png"/></div>'
+        "<figcaption>Figure 4-2. Ring</figcaption></figure><p>After.</p>",
+        images={"graphics/a.png": png(200, 120)},
+    )
+    (fig,) = figures(blocks)
+    assert fig.figure is not None
+    assert (fig.figure.label, fig.figure.caption) == ("Figure 4-2", "Ring")
+    assert texts(blocks) == ["After."]
+
+
+@pytest.mark.parametrize(
+    ("marker", "label", "caption"),
+    [("Figure 3-2.", "Figure 3-2", ""), ("Figure 3-2. Some caption", "Figure 3-2", "Some caption")],
+)
+def test_figure_class_marker_splits_label_and_caption(
+    tmp_path: Path, marker: str, label: str, caption: str
+) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        f'<p class="figure">{marker}</p><p><img src="graphics/a.png"/></p><p>After.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    (fig,) = figures(blocks)
+    assert fig.figure is not None
+    assert (fig.figure.label, fig.figure.caption) == (label, caption)
+    assert texts(blocks) == ["After."]
