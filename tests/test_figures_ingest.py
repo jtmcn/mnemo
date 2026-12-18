@@ -317,3 +317,32 @@ def test_reindex_report_counts_figures_and_stale_summaries(tmp_path: Path) -> No
     [row] = run_reindex([book.id], db).rows
 
     assert row.figures == 2 and row.stale_summaries == 1
+
+
+def test_reindex_report_counts_only_newly_stale_summaries(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    path = write_epub(tmp_path / "b.epub", "<p>Plain prose, no figures yet.</p>", {})
+    book = ingest(path, db)
+    conn = get_connection(db)
+    chunk_repo = ChunkRepository(conn)
+    last = len(chunk_repo.get_by_book(book.id)) - 1
+    for kind in ("fiction", "nonfiction"):
+        save_section_summary(
+            book.id,
+            kind,
+            [],
+            "Whole book",
+            0,
+            last,
+            "A summary.",
+            chunk_repo=chunk_repo,
+            summary_repo=SummaryRepository(conn),
+        )
+    conn.execute("UPDATE section_summaries SET content_fingerprint = 'old' WHERE kind = 'fiction'")
+    conn.commit()
+    conn.close()
+    write_epub(path, TWO_FIGURES, TWO_IMAGES)
+
+    [row] = run_reindex([book.id], db).rows
+
+    assert row.stale_summaries == 1

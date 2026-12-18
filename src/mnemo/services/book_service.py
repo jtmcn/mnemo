@@ -312,7 +312,7 @@ class ReindexRow:
 
     `partial` stored but did not embed; `merged` was folded into a byte-identical
     entry. `message` says why a row is not a plain success; empty when it is.
-    `stale_summaries` counts section summaries the new chunks no longer match.
+    `stale_summaries` counts section summaries the reindex made stale.
     """
 
     book_id: str
@@ -401,6 +401,8 @@ def reindex(
             if isinstance(plan, ReindexRow):
                 rows.append(plan)
                 continue
+            # Summaries of every replaced id are repointed to the survivor.
+            stale_before = sum(_stale_summaries(old_id, db_path) for old_id in plan.replaces)
             stored = store_book(
                 plan.book,
                 plan.blocks,
@@ -424,7 +426,7 @@ def reindex(
                     stored.chunks,
                     stored.embed_error or "embedding failed",
                     stored.figures,
-                    _stale_summaries(stored.book.id, db_path),
+                    _newly_stale(stored.book.id, stale_before, db_path),
                 )
             )
             # Every Book embeds the same way, so the rest would fail too, losing their vectors.
@@ -449,7 +451,7 @@ def reindex(
                     "success",
                     stored.chunks,
                     figures=stored.figures,
-                    stale_summaries=_stale_summaries(stored.book.id, db_path),
+                    stale_summaries=_newly_stale(stored.book.id, stale_before, db_path),
                 )
             )
 
@@ -459,6 +461,10 @@ def reindex(
 def _stale_summaries(book_id: str, db_path: Path | None) -> int:
     with closing(get_connection(db_path)) as conn:
         return stale_count(book_id, conn)
+
+
+def _newly_stale(book_id: str, before: int, db_path: Path | None) -> int:
+    return max(_stale_summaries(book_id, db_path) - before, 0)
 
 
 def _current_hash(book: Book) -> str | None:
