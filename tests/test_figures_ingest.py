@@ -381,3 +381,45 @@ def test_caption_survives_save_and_reindex(tmp_path: Path) -> None:
     assert after.caption == "Shell voicings in C"
     chunk = chunk_at(book.id, after.sequences[0], db)
     assert chunk.content == "Figure 3-1 [photo] A piano. Shell voicings in C"
+
+
+def test_save_during_reindex_is_not_lost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mnemo.chunking import Chunker
+    from mnemo.services.figure_service import save_transcription
+
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    target = figures_of(book.id, db)[0]
+    chunk = Chunker.chunk
+    pending = [True]
+
+    def racing(self, book_id, blocks):
+        # A save on another connection lands between the reindex's read and its write.
+        if pending:
+            pending.clear()
+            conn = get_connection(db)
+            try:
+                save_transcription(
+                    conn,
+                    book.id,
+                    target.id,
+                    kind="diagram",
+                    description="Saved mid-reindex.",
+                    transcription=None,
+                    confidence="high",
+                    transcribed_by="t",
+                    prompt_version="p",
+                    embed=False,
+                    chroma_path=None,
+                )
+            finally:
+                conn.close()
+        return chunk(self, book_id, blocks)
+
+    monkeypatch.setattr(Chunker, "chunk", racing)
+    [row] = run_reindex([book.id], db).rows
+    assert row.status == "success"
+    after = figures_of(book.id, db)[0]
+    assert after.id == target.id and after.transcribed_at is not None
+    assert after.rendered == "Figure 3-1 [diagram] Saved mid-reindex."
+    assert chunk_at(book.id, after.sequences[0], db).content == after.rendered

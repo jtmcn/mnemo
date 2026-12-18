@@ -193,6 +193,10 @@ def _refresh_cache(
         logger.warning("Updating the figure cache failed for %s: %s", book_id, e)
 
 
+def _saved_state(rows: list[Figure]) -> list[tuple[str, str | None, bool, str | None]]:
+    return sorted((f.id, f.transcribed_at, f.stale, f.rendered) for f in rows)
+
+
 def store_book(
     book: Book,
     blocks: list[ContentBlock],
@@ -216,12 +220,25 @@ def store_book(
         chunk_repo = ChunkRepository(conn)
         summary_repo = SummaryRepository(conn)
         figure_repo = FigureRepository(conn)
-        # Read before the delete: the cascade takes the figure rows with the book.
-        previous = [f for old_id in sorted(replaces) for f in figure_repo.list_by_book(old_id)]
-        kept = merge_previous(previous, book.id)
-        blocks = apply_saved(blocks, kept)
-        chunks = Chunker(chunker_config).chunk(book.id, blocks)
-        figures = build_figures(book.id, blocks, chunks, kept)
+        parsed = blocks
+
+        def previous() -> list[Figure]:
+            # Read before the delete: the cascade takes the figure rows with the book.
+            return [f for old_id in sorted(replaces) for f in figure_repo.list_by_book(old_id)]
+
+        def prepare(rows: list[Figure]) -> tuple[list[ContentBlock], list[Chunk], list[Figure]]:
+            kept = merge_previous(rows, book.id)
+            out = apply_saved(parsed, kept)
+            chunks = Chunker(chunker_config).chunk(book.id, out)
+            return out, chunks, build_figures(book.id, out, chunks, kept)
+
+        first = previous()
+        blocks, chunks, figures = prepare(first)
+        # Chunk unlocked; redo under the lock only if a save landed meanwhile.
+        conn.execute("BEGIN IMMEDIATE")
+        current = previous()
+        if _saved_state(current) != _saved_state(first):
+            blocks, chunks, figures = prepare(current)
         for stale_id in replaces:
             book_repo.delete(stale_id, commit=False)
             # Summaries have no FK; move them in the same transaction.

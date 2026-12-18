@@ -153,6 +153,9 @@ def _save_figure_transcription_impl(
         )
     except (ValueError, LookupError) as e:
         return f"Error: {_condense(str(e))}"
+    except sqlite3.OperationalError as e:
+        # Usually a reindex holding the write lock past sqlite's timeout.
+        return f"Error: could not save ({e}); try again"
 
 
 # MCP tool registrations (delegate to implementations)

@@ -156,3 +156,20 @@ def test_get_figure_header_shows_caption(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert isinstance(parts[0], str) and "Caption: Shell voicings in C" in parts[0]
+
+
+def test_save_tool_reports_a_locked_database(db: Lib) -> None:
+    fig = first_figure(db)
+    holder = db.conn()
+    holder.execute("BEGIN IMMEDIATE")
+    conn = db.conn()
+    conn.execute("PRAGMA busy_timeout = 10")
+    try:
+        msg = _save_figure_transcription_impl(
+            db.book.id, fig.id, kind="notation", description="x", transcription=NOTES, conn=conn
+        )
+    finally:
+        conn.close()
+        holder.rollback()
+        holder.close()
+    assert msg.startswith("Error:") and "try again" in msg and "\n" not in msg
