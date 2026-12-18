@@ -299,3 +299,85 @@ def test_src_is_resolved_relative_to_the_chapter(tmp_path: Path) -> None:
     (fig,) = figures(blocks)
     assert fig.figure is not None
     assert fig.figure.href == "graphics/a.png"
+
+
+def test_prose_holding_an_inline_image_ends_the_run(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure">Figure 5-1</p><p><img src="graphics/a.png"/></p>'
+        '<p>The value <img src="graphics/eq.png"/> is small.</p>'
+        '<p><img src="graphics/b.png"/></p>',
+        images={
+            "graphics/a.png": png(200, 120),
+            "graphics/eq.png": png(300, 28),
+            "graphics/b.png": png(200, 120),
+        },
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Figure 5-1", "Image 1"]
+
+
+def test_textless_siblings_stay_in_the_run(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure">Figure 9-1</p><p><img src="graphics/a.png"/></p>'
+        '<span id="page_12"/><br/><p><img src="graphics/b.png"/></p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    labels = [b.figure.label for b in figures(blocks) if b.figure]
+    assert labels == ["Figure 9-1", "Figure 9-1"]
+
+
+def test_captions_below_each_image_label_their_own_image(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="image"><img src="graphics/a.png"/></p><p class="caption">Figure 3-1. Foo</p>'
+        '<p class="image"><img src="graphics/b.png"/></p><p class="caption">Figure 3-2. Bar</p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    figs = [b.figure for b in figures(blocks) if b.figure]
+    assert [(f.label, f.caption) for f in figs] == [("Figure 3-1", "Foo"), ("Figure 3-2", "Bar")]
+    assert not any(b.content_type == ContentType.TEXT for b in blocks)
+
+
+def test_caption_above_its_image_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p>Intro.</p><p class="caption">Figure 3-1 Shells</p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="caption">Figure 3-2 Shell voicings</p>'
+        '<p class="image"><img src="graphics/b.png"/></p><p>After.</p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert [(b.content_type, b.content) for b in blocks] == [
+        (ContentType.TEXT, "Intro."),
+        (ContentType.FIGURE, "Figure 3-1 [figure, not yet transcribed] Shells"),
+        (ContentType.FIGURE, "Figure 3-2 [figure, not yet transcribed] Shell voicings"),
+        (ContentType.TEXT, "After."),
+    ]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    ["Figure out the voicing first.", "Example of a shell voicing.", "Plate tectonics are slow."],
+)
+def test_words_after_a_marker_word_are_not_a_label(tmp_path: Path, prose: str) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        f'<p>{prose}</p><p><img src="graphics/a.png"/></p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [(b.content_type, b.content) for b in blocks] == [
+        (ContentType.TEXT, prose),
+        (ContentType.FIGURE, "Image 1 [figure, not yet transcribed]"),
+    ]
+
+
+def test_roman_numeral_plate_is_a_label(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p>Plate IV</p><p><img src="graphics/a.png"/></p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [(b.content_type, b.content) for b in blocks] == [
+        (ContentType.FIGURE, "Plate IV [figure, not yet transcribed]"),
+    ]

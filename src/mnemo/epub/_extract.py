@@ -309,7 +309,8 @@ _CONTAINER_TAGS = ("div", "section", "article", "aside", "blockquote", "figure")
 
 _RASTER_TYPES = frozenset({"image/jpeg", "image/png", "image/gif"})
 _MIN_FIGURE_PX = 64
-_MARKER_RE = re.compile(r"^(Figure|Fig\.|Example|Plate)\s+[\w.-]+")
+# The number must hold a digit or be roman, so "Figure out" and "Example of" aren't labels.
+_MARKER_RE = re.compile(r"^(Figure|Fig\.|Example|Plate)\s+([\w.-]*\d[\w.-]*|[IVXLC]+\b)")
 
 
 @dataclass(frozen=True)
@@ -383,6 +384,14 @@ def _marker(tag: Tag) -> tuple[str, bool] | None:
     return label, label == text.rstrip(".:")
 
 
+def _caption_parts(caption: str) -> tuple[str, str]:
+    """A caption as (label, rest): "Figure 3-1. Foo" gives ("Figure 3-1", "Foo")."""
+    match = _MARKER_RE.match(caption)
+    if not match:
+        return caption, ""
+    return match.group(0).rstrip(".:"), caption[match.end() :].lstrip(" .:-–—")
+
+
 def _caption(tag: Tag) -> str:
     """The caption text of tag, or "" if it isn't a caption."""
     if tag.name != "figcaption" and "caption" not in tag.get_attribute_list("class"):
@@ -397,15 +406,24 @@ def _tag_siblings(tag: Tag, before: bool, limit: int) -> list[Tag]:
     return list(itertools.islice((s for s in siblings if isinstance(s, Tag)), limit))
 
 
-def _marker_candidates(holder: Tag) -> Iterator[Tag]:
-    """The two elements before holder's run of image and caption siblings, nearest first."""
+def _marker_candidates(holder: Tag, used_captions: set[int]) -> Iterator[Tag]:
+    """Possible label elements before holder, nearest first.
+
+    A marker labels its whole run of textless siblings (images, anchors) and captions.
+    """
     in_run, seen = True, 0
     for sibling in holder.previous_siblings:
         if not isinstance(sibling, Tag):
             continue
-        if sibling.name == "img" or sibling.find("img") or _caption(sibling):
-            # A marker labels its whole run of images; prose after an image ends the run.
-            if not in_run:
+        caption = _caption(sibling)
+        if caption or not _normalize_text(sibling.get_text(" ")):
+            if in_run:
+                # A numbered caption above an image labels it, unless the image above took it.
+                if caption and id(sibling) not in used_captions and _MARKER_RE.match(caption):
+                    yield sibling
+                    return
+                continue
+            if caption or sibling.name == "img" or sibling.find("img"):
                 return
             continue
         in_run = False
@@ -472,7 +490,12 @@ def _extract_blocks_from_element(
 
     def figure_labels(holder: Tag) -> tuple[str, str]:
         label = ""
-        for sibling in _marker_candidates(holder):
+        for sibling in _marker_candidates(holder, used_captions):
+            above = _caption(sibling)
+            if above:
+                unbuffer(sibling)
+                # The next caption belongs to the next image.
+                return _caption_parts(above)
             found = _marker(sibling)
             if found:
                 label, whole = found
@@ -485,7 +508,7 @@ def _extract_blocks_from_element(
             caption = _caption(following[0])
             if caption:
                 used_captions.add(id(following[0]))
-        return (label, caption) if label else (caption, "")
+        return (label, caption) if label else _caption_parts(caption)
 
     def emit_figure(figures: _Figures, raster: _Raster, label: str, caption: str) -> None:
         path = cursor.label()
