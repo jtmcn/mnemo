@@ -459,17 +459,14 @@ def _cell_labels(img: Tag) -> tuple[str, str]:
     cell = img.find_parent(["td", "th"])
     if cell is None:
         return "", ""
-    for tag in cell.find_all(True):
-        caption = _caption(tag)
-        if caption:
-            return _caption_parts(caption)
     row = cell.find_parent("tr")
-    others = row.find_all(["td", "th"]) if row is not None else []
-    for text in (
-        cell.get_text(" "),
-        " ".join(c.get_text(" ") for c in others if not c.find("img")),
-    ):
-        text = _normalize_text(text)
+    others = [c for c in row.find_all(["td", "th"]) if not c.find("img")] if row else []
+    for scope in ([cell], others):
+        for tag in (t for c in scope for t in (c, *c.find_all(True))):
+            caption = _caption(tag)
+            if caption:
+                return _caption_parts(caption)
+        text = _normalize_text(" ".join(c.get_text(" ") for c in scope))
         if _MARKER_RE.match(text):
             return _caption_parts(text)
     return "", ""

@@ -533,3 +533,13 @@ def test_tiny_icons_in_headings_and_tables_stay_out(tmp_path: Path) -> None:
         images={"graphics/i.png": png(16, 16)},
     )
     assert figures(blocks) == []
+
+
+def test_caption_cell_in_the_images_table_row_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<table><tr><td><img src="graphics/a.png"/></td><td class="caption">Shells</td></tr>'
+        "</table>",
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Shells"]
