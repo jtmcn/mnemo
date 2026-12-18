@@ -20,7 +20,13 @@ from mnemo.figures.rows import figure_rows, fit
 from mnemo.figures.text import render_text
 from mnemo.figures.transcription import Transcription, lowest_confidence
 from mnemo.ingest import vector_metadata
-from mnemo.models import Confidence, ContentType, FigureKind, is_boilerplate_section
+from mnemo.models import (
+    Confidence,
+    ContentType,
+    FigureKind,
+    SavableKind,
+    is_boilerplate_section,
+)
 from mnemo.storage import ChunkRepository, Figure, FigureRepository
 
 logger = logging.getLogger(__name__)
@@ -87,13 +93,13 @@ def figure_images(f: Figure, db_path: Path | None) -> list[bytes]:
 
 
 def _validated(
-    kind: FigureKind,
+    kind: SavableKind,
     description: str,
     transcription: dict[str, Any] | None,
     confidence: Confidence | None,
 ) -> tuple[Transcription | None, Confidence]:
     # Callers may pass any string; a bad literal in the row would break loading the book's figures.
-    kinds = [k for k in get_args(FigureKind) if k != "unknown"]
+    kinds = get_args(SavableKind)
     if kind not in kinds:
         raise FigureError(f"Unknown kind: {kind!r} (expected one of {', '.join(kinds)})")
     if confidence is not None and confidence not in get_args(Confidence):
@@ -118,7 +124,7 @@ def save_transcription(
     book_id: str,
     figure_id: str,
     *,
-    kind: FigureKind,
+    kind: SavableKind,
     description: str,
     transcription: dict[str, Any] | None,
     confidence: Confidence | None,

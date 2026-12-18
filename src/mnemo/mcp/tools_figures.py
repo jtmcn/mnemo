@@ -15,7 +15,7 @@ from mcp.types import ToolAnnotations
 
 from mnemo.mcp._deps import make_connection
 from mnemo.mcp.server import mcp
-from mnemo.models import Confidence, FigureKind
+from mnemo.models import Confidence, FigureKind, SavableKind
 from mnemo.services import figure_service
 from mnemo.services.figure_service import FigureStatus
 from mnemo.storage import Figure
@@ -125,7 +125,7 @@ def _get_figure_impl(
 def _save_figure_transcription_impl(
     book_id: str,
     figure_id: str,
-    kind: FigureKind,
+    kind: SavableKind,
     description: str,
     confidence: Confidence | None = None,
     transcription: dict[str, Any] | None = None,
@@ -233,7 +233,7 @@ def get_figure(book_id: str, figure: str) -> list[str | Image]:
 def save_figure_transcription(
     book_id: str,
     figure_id: str,
-    kind: FigureKind,
+    kind: SavableKind,
     description: str,
     confidence: Confidence | None = None,
     transcription: dict[str, Any] | None = None,

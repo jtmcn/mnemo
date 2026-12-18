@@ -28,6 +28,16 @@ async def test_figure_tools_are_registered() -> None:
     assert {"list_figures", "get_figure", "save_figure_transcription"} <= names
 
 
+async def test_save_tool_offers_only_savable_kinds() -> None:
+    tool = next(t for t in await mcp.list_tools() if t.name == "save_figure_transcription")
+    assert tool.parameters["properties"]["kind"]["enum"] == [
+        "notation",
+        "diagram",
+        "photo",
+        "other",
+    ]
+
+
 def _save(lib: Lib, figure_id: str, **overrides):
     args = {"kind": "notation", "description": "voicings", "transcription": NOTES}
     args.update(overrides)
