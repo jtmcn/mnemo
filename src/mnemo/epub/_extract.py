@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import itertools
+import logging
+import posixpath
 import re
 import warnings
 from dataclasses import dataclass, field, replace
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
-from bs4.element import NavigableString
+from bs4.element import CData, NavigableString
+from PIL import Image
 
 from mnemo.epub._classify import (
     _detect_code_language,
@@ -22,14 +28,17 @@ from mnemo.epub._models import (
     MATHML_ELEMENTS,
 )
 from mnemo.epub._scripts import inline_scripts, script_classes
+from mnemo.figures.text import placeholder_text
 from mnemo.models import ContentType
-from mnemo.parsing.models import ContentBlock
+from mnemo.parsing.models import ContentBlock, FigureImage
 
 # EPUB content is XHTML but lxml HTML parser handles real-world EPUBs better
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 if TYPE_CHECKING:
     from ebooklib.epub import EpubBook
+
+logger = logging.getLogger(__name__)
 
 
 def _infer_front_matter_label(href: str) -> list[str] | None:
@@ -81,16 +90,18 @@ def extract_content(
     epub_book: EpubBook,
     toc_mapping: dict[str, list[str]],
     default_language: str | None = None,
+    cover_href: str | None = None,
 ) -> list[ContentBlock]:
     """Extract content blocks from EPUB items with type detection.
 
     Iterates through EPUB items in spine order, parsing HTML and detecting
-    content types (code, tables, diagrams, math, text).
+    content types (code, tables, diagrams, math, figures, text).
 
     Args:
         epub_book: Parsed EPUB book object from ebooklib
         toc_mapping: Mapping of item hrefs to section paths
         default_language: Default language for untagged code blocks
+        cover_href: Manifest href of the cover image, never taken as a figure
 
     Returns:
         List of ContentBlock items in document order
@@ -100,6 +111,7 @@ def extract_content(
     blocks: list[ContentBlock] = []
     # TOC paths corrected from their headings, shared so later entries see the fix.
     retitled: dict[tuple[str, ...], list[str]] = {}
+    figures = _Figures(epub_book, cover_href)
     classes = script_classes(
         _decoded(item.get_content()) for item in epub_book.get_items_of_type(ebooklib.ITEM_STYLE)
     )
@@ -148,7 +160,7 @@ def extract_content(
 
         # Extract blocks from body
         cursor = _SectionCursor(section_path, anchors, retitled=retitled)
-        item_blocks = _extract_blocks_from_element(body, cursor, href, default_language)
+        item_blocks = _extract_blocks_from_element(body, cursor, href, default_language, figures)
         blocks.extend(item_blocks)
 
     return blocks
@@ -293,12 +305,102 @@ def _anchored_path(tag: Tag, anchors: dict[str, list[str]], deep: bool) -> list[
 
 _CONTAINER_TAGS = ("div", "section", "article", "aside", "blockquote", "figure")
 
+_RASTER_TYPES = frozenset({"image/jpeg", "image/png", "image/gif"})
+_MIN_FIGURE_PX = 64
+_MARKER_RE = re.compile(r"^(Figure|Fig\.|Example|Plate)\s+[\w.-]+")
+
+
+@dataclass(frozen=True)
+class _Raster:
+    href: str
+    data: bytes
+    media_type: str
+    width: int
+    height: int
+
+
+@dataclass
+class _Figures:
+    """Book-wide figure state: image lookups and "Image N" counts per section."""
+
+    book: EpubBook
+    cover_href: str | None
+    counts: dict[tuple[str, ...], int] = field(default_factory=dict)
+    rasters: dict[str, _Raster | None] = field(default_factory=dict)
+
+    def raster(self, img: Tag, source_file: str) -> _Raster | None:
+        """The image an <img> shows, if it is big enough to be a figure."""
+        src = img.get("src")
+        if not isinstance(src, str) or not src.strip():
+            return None
+        path = unquote(src.strip().split("#", 1)[0])
+        href = posixpath.normpath(posixpath.join(posixpath.dirname(source_file), path))
+        if href not in self.rasters:
+            self.rasters[href] = self._load(href)
+        return self.rasters[href]
+
+    def _load(self, href: str) -> _Raster | None:
+        item = self.book.get_item_with_href(href)
+        if item is None:
+            logger.debug("Skipping image %s: no manifest item", href)
+            return None
+        if href == self.cover_href:
+            logger.debug("Skipping image %s: the cover", href)
+            return None
+        media_type = item.media_type
+        if media_type not in _RASTER_TYPES:
+            logger.debug("Skipping image %s: %s is not raster", href, media_type)
+            return None
+        content = item.get_content()
+        data = content.encode() if isinstance(content, str) else content
+        try:
+            with Image.open(BytesIO(data)) as image:
+                width, height = image.size
+        except (OSError, Image.DecompressionBombError) as e:
+            logger.debug("Skipping image %s: unreadable (%s)", href, e)
+            return None
+        if width < _MIN_FIGURE_PX or height < _MIN_FIGURE_PX:
+            logger.debug("Skipping image %s: %dx%d is under 64 px", href, width, height)
+            return None
+        return _Raster(href, data, media_type, width, height)
+
+
+def _marker(tag: Tag) -> tuple[str, bool] | None:
+    """A figure label in tag, and whether the label is all of tag's text."""
+    if tag.name == "img" or tag.find("img"):
+        return None
+    text = _normalize_text(tag.get_text(" "))
+    if not text:
+        return None
+    if "figure" in tag.get_attribute_list("class"):
+        return text, True
+    match = _MARKER_RE.match(text)
+    if not match:
+        return None
+    label = match.group(0).rstrip(".:")
+    return label, label == text.rstrip(".:")
+
+
+def _caption(tag: Tag) -> str:
+    """The caption text of tag, or "" if it isn't a caption."""
+    if tag.name != "figcaption" and "caption" not in tag.get_attribute_list("class"):
+        return ""
+    if tag.find("img"):
+        return ""
+    return _normalize_text(tag.get_text(" "))
+
+
+def _tag_siblings(tag: Tag, before: bool, limit: int) -> list[Tag]:
+    siblings = tag.previous_siblings if before else tag.next_siblings
+    return list(itertools.islice((s for s in siblings if isinstance(s, Tag)), limit))
+
 
 def _extract_blocks_from_element(
     element: Tag,
     cursor: _SectionCursor,
     source_file: str,
     default_language: str | None,
+    figures: _Figures | None = None,
 ) -> list[ContentBlock]:
     """Extract content blocks from an HTML element.
 
@@ -311,19 +413,99 @@ def _extract_blocks_from_element(
         cursor: Section state, advanced by TOC anchors and headings
         source_file: Source EPUB item href
         default_language: Default language for untagged code
+        figures: Book-wide figure state; None extracts no figures
 
     Returns:
         List of ContentBlock items
     """
     blocks: list[ContentBlock] = []
     current_text_parts: list[str] = []
+    # The element each buffered part came from, so a figure marker can be taken back out.
+    part_sources: list[Tag | None] = []
+    # Element -> (TEXT block it was flushed into, parts in that block).
+    flushed: dict[int, tuple[ContentBlock, int]] = {}
+    used_captions: set[int] = set()
+
+    def buffer(text: str, source: Tag | None) -> None:
+        current_text_parts.append(text)
+        part_sources.append(source)
 
     def flush_text() -> None:
         if current_text_parts:
             text = _normalize_text(" ".join(current_text_parts))
             if text:
                 emit(text, ContentType.TEXT)
+                for source in part_sources:
+                    if source is not None:
+                        flushed[id(source)] = (blocks[-1], len(part_sources))
             current_text_parts.clear()
+            part_sources.clear()
+
+    def unbuffer(marker: Tag) -> None:
+        for i, source in enumerate(part_sources):
+            if source is marker:
+                del current_text_parts[i], part_sources[i]
+                return
+        block, parts = flushed.get(id(marker), (None, 0))
+        if parts == 1 and any(b is block for b in blocks):
+            blocks[:] = [b for b in blocks if b is not block]
+
+    def figure_labels(holder: Tag) -> tuple[str, str]:
+        label = ""
+        for sibling in _tag_siblings(holder, before=True, limit=2):
+            found = _marker(sibling)
+            if found:
+                label, whole = found
+                if whole:
+                    unbuffer(sibling)
+                break
+        caption = ""
+        following = _tag_siblings(holder, before=False, limit=1)
+        if following:
+            caption = _caption(following[0])
+            if caption:
+                used_captions.add(id(following[0]))
+        return (label, caption) if label else (caption, "")
+
+    def emit_figure(figures: _Figures, raster: _Raster, label: str, caption: str) -> None:
+        path = cursor.label()
+        if not label:
+            key = tuple(path)
+            figures.counts[key] = figures.counts.get(key, 0) + 1
+            label = f"Image {figures.counts[key]}"
+        image = FigureImage(
+            raster.href, raster.data, raster.media_type, raster.width, raster.height, label, caption
+        )
+        blocks.append(
+            ContentBlock(
+                content=placeholder_text(label, caption),
+                content_type=ContentType.FIGURE,
+                section_path=path,
+                source_file=source_file,
+                figure=image,
+            )
+        )
+        cursor.has_content = True
+
+    def split_on_figures(holder: Tag) -> bool:
+        """Emit holder's figures between its text; False if it has none."""
+        if figures is None:
+            return False
+        imgs = [holder] if holder.name == "img" else holder.find_all("img")
+        rasters = {id(img): figures.raster(img, source_file) for img in imgs}
+        if not any(rasters.values()):
+            return False
+        label, caption = figure_labels(holder)
+        for node in [holder] if holder.name == "img" else holder.descendants:
+            raster = rasters.get(id(node))
+            if raster is not None:
+                flush_text()
+                emit_figure(figures, raster, label, caption)
+            elif type(node) in (NavigableString, CData):
+                text = str(node).strip()
+                if text:
+                    buffer(text, None)
+        return True
 
     def emit(content: str, content_type: ContentType) -> None:
         blocks.append(
@@ -340,10 +522,10 @@ def _extract_blocks_from_element(
         if isinstance(child, NavigableString):
             text = str(child).strip()
             if text:
-                current_text_parts.append(text)
+                buffer(text, None)
             continue
 
-        if not isinstance(child, Tag):
+        if not isinstance(child, Tag) or id(child) in used_captions:
             continue
 
         tag_name = child.name.lower() if child.name else ""
@@ -407,7 +589,7 @@ def _extract_blocks_from_element(
             if anchored is not None:
                 nested.enter(anchored)
             nested_blocks = _extract_blocks_from_element(
-                child, nested, source_file, default_language
+                child, nested, source_file, default_language, figures
             )
             blocks.extend(nested_blocks)
             if nested_blocks:
@@ -417,12 +599,15 @@ def _extract_blocks_from_element(
                 cursor.adopt(nested)
             continue
 
+        if split_on_figures(child):
+            continue
+
         # For other elements, accumulate their text.
         # Use separator=" " so adjacent inline children (span, em, strong) produce
         # space-separated words instead of joined strings like "astrategy".
         text = child.get_text(separator=" ", strip=True)
         if text:
-            current_text_parts.append(text)
+            buffer(text, child)
 
     flush_text()
     return blocks

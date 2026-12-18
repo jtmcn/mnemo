@@ -52,6 +52,20 @@ def _add_toc_entry(mapping: dict[str, list[str]], href: str, path: list[str]) ->
         mapping[href] = path
 
 
+def _cover_href(epub_book: EpubBook) -> str | None:
+    """The cover image's href, from EPUB3 properties or EPUB2's <meta name="cover">."""
+    import ebooklib
+
+    for item in epub_book.get_items_of_type(ebooklib.ITEM_COVER):
+        return str(item.get_name())
+    for _, attrs in epub_book.get_metadata("OPF", "meta"):
+        if attrs.get("name") == "cover":
+            meta_item = epub_book.get_item_with_id(attrs.get("content", ""))
+            if meta_item is not None:
+                return str(meta_item.get_name())
+    return None
+
+
 class EPUBParser:
     """Parser for extracting structured content from EPUB files.
 
@@ -111,7 +125,9 @@ class EPUBParser:
         )
 
         # Extract content blocks
-        blocks = extract_content(epub_book, toc_mapping, book.default_language)
+        blocks = extract_content(
+            epub_book, toc_mapping, book.default_language, _cover_href(epub_book)
+        )
 
         return book, blocks
 
