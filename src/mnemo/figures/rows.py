@@ -9,6 +9,7 @@ from PIL import Image
 
 SCALE = 3
 MAX_EDGE = 1568
+MAX_PIXELS = 40_000_000  # enlarged image for staff detection
 LINE_RUN = 0.45
 LINE_RUN_RETRY = 0.20
 DARK = 140
@@ -98,8 +99,8 @@ def _systems(dark: NDArray[np.bool_], staves: list[list[float]]) -> list[list[li
 def figure_rows(data: bytes) -> list[bytes]:
     """PNG bytes, one per system; one per staff if grouping is unsure; none without staves."""
     src = _flat(Image.open(BytesIO(data))).convert("L")
-    # Rows are capped to MAX_EDGE anyway, so enlarge only up to it; never shrink thin lines.
-    k = max(1.0, min(SCALE, MAX_EDGE / src.width))
+    # 3x unless that passes the pixel budget; never shrink, or thin staff lines fade.
+    k = min(SCALE, max(1.0, (MAX_PIXELS / (src.width * src.height)) ** 0.5))
     size = (max(1, round(src.width * k)), max(1, round(src.height * k)))
     big = src.resize(size, Image.Resampling.LANCZOS)
     dark = np.asarray(big) < DARK

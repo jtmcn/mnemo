@@ -120,7 +120,7 @@ def test_crop_is_clamped_at_the_bottom_edge():
     assert abs(size(r)[1] - (3 * 140 - (3 * 80 - 12 * 15))) <= 3
 
 
-def test_wide_scan_is_not_enlarged(monkeypatch):
+def test_large_scan_is_enlarged_only_within_the_pixel_budget(monkeypatch):
     seen = []
     longest_runs = rows_module._longest_runs
 
@@ -129,6 +129,7 @@ def test_wide_scan_is_not_enlarged(monkeypatch):
         return longest_runs(dark)
 
     monkeypatch.setattr(rows_module, "_longest_runs", spy)
-    rows = figure_rows(png(width=3000, height=400, staves=[100]))
-    assert len(rows) == 1 and seen[0][1] == 3000
+    rows = figure_rows(png(width=3000, height=4000, staves=[100]))
+    (h, w) = seen[0]
+    assert len(rows) == 1 and 3000 <= w < 9000 and h * w <= rows_module.MAX_PIXELS * 1.01
     assert max(size(rows[0])) <= MAX_EDGE
