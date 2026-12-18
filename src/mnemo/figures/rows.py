@@ -1,6 +1,7 @@
 """Cut a figure into enlarged rows of music, one image per system."""
 
 from io import BytesIO
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -64,7 +65,7 @@ def _staves(runs: NDArray[np.int64], width: int, frac: float) -> list[list[float
     i = 0
     while i + 4 < len(ys):
         g = ys[i : i + 5]
-        d = [b - a for a, b in zip(g, g[1:])]
+        d = [b - a for a, b in pairwise(g)]
         m = sum(d) / 4
         if m > 8 and all(abs(x - m) <= 0.15 * m + 1 for x in d):
             staves.append(g)
@@ -83,7 +84,7 @@ def _joined(dark: NDArray[np.bool_], upper: list[float], lower: list[float]) -> 
 
 def _systems(dark: NDArray[np.bool_], staves: list[list[float]]) -> list[list[list[float]]]:
     systems = [[staves[0]]]
-    for prev, cur in zip(staves, staves[1:]):
+    for prev, cur in pairwise(staves):
         if _joined(dark, prev, cur):
             systems[-1].append(cur)
         else:
