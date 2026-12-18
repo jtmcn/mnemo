@@ -5,6 +5,7 @@ Use logging to stderr only.
 """
 
 import atexit
+import importlib
 import logging
 import math
 import os
@@ -35,6 +36,8 @@ import mnemo.mcp.tools_books  # noqa: F401, E402
 import mnemo.mcp.tools_metadata  # noqa: F401, E402
 import mnemo.mcp.tools_search  # noqa: F401, E402
 import mnemo.mcp.tools_summaries  # noqa: F401, E402
+
+importlib.import_module("mnemo.mcp.tools_figures")
 
 DEFAULT_VECTOR_IDLE_SECONDS = 300.0
 # threading.Timer overflows beyond TIMEOUT_MAX; a year already means "never unload".

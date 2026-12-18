@@ -34,6 +34,11 @@ def _connection() -> sqlite3.Connection:
     return _db_connection
 
 
+def make_connection() -> sqlite3.Connection:
+    """Get the shared SQLite connection."""
+    return _connection()
+
+
 def make_search_service() -> SearchService:
     """Get or create the process-wide SearchService (lazy init)."""
     global _search_service
