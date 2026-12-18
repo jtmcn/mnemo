@@ -359,7 +359,8 @@ work with them:
 
 - `list_figures` lists a book's figures by kind and status (`untranscribed`,
   `transcribed`, `stale`).
-- `get_figure` shows one figure: the image, then each staff row enlarged.
+- `get_figure` shows one figure: the image, then each row of music enlarged
+  (none for a figure without staves).
 - `save_figure_transcription` saves what was read: notes and chords for music
   notation, a description for a diagram or photo. Search finds the saved text
   (a note name, a chord symbol), and it keeps across `mnemo reindex`.

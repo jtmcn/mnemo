@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from PIL import Image
 from pydantic import ValidationError
 
 from mnemo.chunking import count_tokens
@@ -74,13 +75,15 @@ def resolve(conn: sqlite3.Connection, book_id: str, ref: str) -> Figure:
 def figure_images(f: Figure, db_path: Path | None) -> list[bytes]:
     """The whole figure, then one enlarged image per row of music."""
     path = image_path(f.book_id, f.image_hash, f.media_type, db_path)
+    hint = f"run mnemo reindex --book {f.book_id}"
     try:
         original = path.read_bytes()
     except FileNotFoundError:
-        raise FigureError(
-            f"image for {f.label} is missing from the cache; run mnemo reindex --book {f.book_id}"
-        ) from None
-    return [fit(original), *figure_rows(original)]
+        raise FigureError(f"image for {f.label} is missing from the cache; {hint}") from None
+    try:
+        return [fit(original), *figure_rows(original)]
+    except (OSError, Image.DecompressionBombError) as e:
+        raise FigureError(f"image for {f.label} in the cache can't be read ({e}); {hint}") from None
 
 
 def _validated(

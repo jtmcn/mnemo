@@ -173,3 +173,14 @@ def test_save_tool_reports_a_locked_database(db: Lib) -> None:
         holder.rollback()
         holder.close()
     assert msg.startswith("Error:") and "try again" in msg and "\n" not in msg
+
+
+def test_get_figure_without_staves_says_no_rows(db: Lib) -> None:
+    fig = first_figure(db)
+    conn = db.conn()
+    try:
+        parts = _get_figure_impl(db.book.id, fig.id, conn=conn, db_path=db.path)
+    finally:
+        conn.close()
+    assert len(parts) == 2 and isinstance(parts[0], str)
+    assert parts[0].endswith("Images follow: the whole figure; no music rows found.")

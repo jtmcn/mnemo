@@ -37,7 +37,7 @@ left alone unless the user asks.
 
 For each figure in scope, call `get_figure(book_id, figure)`. It returns a header
 (id, label, section, kind, status), the whole image, then each staff row
-enlarged. Classify the figure as `notation`, `diagram`, `photo` or `other`.
+enlarged; a figure without staves has no rows. Classify the figure as `notation`, `diagram`, `photo` or `other`.
 
 For notation, read the notes from the enlarged rows, not the original. The
 original is for layout: which rows belong together, and any printed labels.

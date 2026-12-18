@@ -2,6 +2,7 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw
 
+from mnemo.figures import rows as rows_module
 from mnemo.figures.rows import MAX_EDGE, figure_rows, fit
 
 
@@ -58,14 +59,12 @@ def test_short_final_row_found_on_retry():
     assert len(figure_rows(png(staves=[40, 200], short=[1]))) == 2
 
 
-def test_no_staff_returns_whole_image_within_cap():
+def test_no_staff_gives_no_rows():
     im = Image.new("RGB", (2000, 900), "white")
     ImageDraw.Draw(im).ellipse([100, 100, 400, 400], fill=0)
     buf = BytesIO()
     im.save(buf, format="PNG")
-    rows = figure_rows(buf.getvalue())
-    assert len(rows) == 1
-    assert max(size(rows[0])) == MAX_EDGE
+    assert figure_rows(buf.getvalue()) == []
 
 
 def test_rows_are_enlarged_but_capped():
@@ -103,3 +102,33 @@ def test_palette_cmyk_and_tall_scans_are_handled():
         rows = figure_rows(data)
         assert rows and all(max(size(r)) <= MAX_EDGE for r in rows)
     assert len(figure_rows(tall)) == 3
+
+
+def test_crop_spans_12_half_spaces_above_and_9_below():
+    # Staff spacing 10 px, so a half-space is 15 px at 3x; the staff is 8 half-spaces.
+    (r,) = figure_rows(png(width=300, height=300, staves=[100]))
+    assert abs(size(r)[1] - (12 + 8 + 9) * 15) <= 3
+
+
+def test_crop_is_clamped_at_the_top_edge():
+    (r,) = figure_rows(png(width=300, height=200, staves=[40]))
+    assert abs(size(r)[1] - (3 * 80 + 9 * 15)) <= 3
+
+
+def test_crop_is_clamped_at_the_bottom_edge():
+    (r,) = figure_rows(png(width=300, height=140, staves=[80]))
+    assert abs(size(r)[1] - (3 * 140 - (3 * 80 - 12 * 15))) <= 3
+
+
+def test_wide_scan_is_not_enlarged(monkeypatch):
+    seen = []
+    longest_runs = rows_module._longest_runs
+
+    def spy(dark):
+        seen.append(dark.shape)
+        return longest_runs(dark)
+
+    monkeypatch.setattr(rows_module, "_longest_runs", spy)
+    rows = figure_rows(png(width=3000, height=400, staves=[100]))
+    assert len(rows) == 1 and seen[0][1] == 3000
+    assert max(size(rows[0])) <= MAX_EDGE

@@ -96,7 +96,10 @@ def _header(f: Figure, rows: int) -> str:
         lines.append(f"Caption: {f.caption}")
     if f.rendered:
         lines += ["", "Saved transcription:", f.rendered]
-    lines += ["", f"Images follow: the whole figure, then {rows} enlarged row(s)."]
+    if rows:
+        lines += ["", f"Images follow: the whole figure, then {rows} enlarged row(s)."]
+    else:
+        lines += ["", "Images follow: the whole figure; no music rows found."]
     return "\n".join(lines)
 
 
@@ -202,14 +205,14 @@ def list_figures(
     run_in_thread=False,
 )
 def get_figure(book_id: str, figure: str) -> list[str | Image]:
-    """Look at one figure: its details, the whole image, then each row enlarged.
+    """Look at one figure: its details, the whole image, then each row of music enlarged.
 
     Use this before transcribing a figure, and to check a saved transcription
     against the image. Enlarged rows make small notation legible.
 
-    Returns a markdown header (id, label, section, kind, status, any saved
-    transcription) followed by the images, or one string that is an error
-    message starting with "Error:".
+    Returns a markdown header (id, label, section, kind, status, caption, any
+    saved transcription) followed by the images, or one string that is an error
+    message starting with "Error:". A figure without staves has no row images.
 
     Args:
         book_id: 6-character book identifier (from list_available_books)

@@ -53,7 +53,7 @@ def _longest_runs(dark: NDArray[np.bool_]) -> NDArray[np.int64]:
     return best
 
 
-def _staves(runs: NDArray[np.int64], width: int, frac: float) -> list[list[float]]:
+def _staves(runs: NDArray[np.int64], width: int, frac: float, min_gap: float) -> list[list[float]]:
     lines: list[list[int]] = []
     for y in np.flatnonzero(runs > frac * width).tolist():
         if lines and y - lines[-1][-1] <= 3:
@@ -67,7 +67,7 @@ def _staves(runs: NDArray[np.int64], width: int, frac: float) -> list[list[float
         g = ys[i : i + 5]
         d = [b - a for a, b in pairwise(g)]
         m = sum(d) / 4
-        if m > 8 and all(abs(x - m) <= 0.15 * m + 1 for x in d):
+        if m > min_gap and all(abs(x - m) <= 0.15 * m + 1 for x in d):
             staves.append(g)
             i += 5
         else:
@@ -96,17 +96,22 @@ def _systems(dark: NDArray[np.bool_], staves: list[list[float]]) -> list[list[li
 
 
 def figure_rows(data: bytes) -> list[bytes]:
-    """PNG bytes, one per system; one per staff if grouping is unsure; else the whole image."""
+    """PNG bytes, one per system; one per staff if grouping is unsure; none without staves."""
     src = _flat(Image.open(BytesIO(data))).convert("L")
-    big = src.resize((src.width * SCALE, src.height * SCALE), Image.Resampling.LANCZOS)
+    # Rows are capped to MAX_EDGE anyway, so enlarge only up to it; never shrink thin lines.
+    k = max(1.0, min(SCALE, MAX_EDGE / src.width))
+    size = (max(1, round(src.width * k)), max(1, round(src.height * k)))
+    big = src.resize(size, Image.Resampling.LANCZOS)
     dark = np.asarray(big) < DARK
     runs = _longest_runs(dark)
-    staves = _staves(runs, big.width, LINE_RUN)
-    retry = _staves(runs, big.width, LINE_RUN_RETRY)
+    # Staff spacing over 8 px at 3x, whatever scale this image got.
+    min_gap = 8 * k / SCALE
+    staves = _staves(runs, big.width, LINE_RUN, min_gap)
+    retry = _staves(runs, big.width, LINE_RUN_RETRY, min_gap)
     if len(retry) > len(staves):
         staves = retry
     if not staves:
-        return [fit(data)]
+        return []
     rows = []
     for system in _systems(dark, staves):
         half = (system[0][-1] - system[0][0]) / 8

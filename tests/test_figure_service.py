@@ -401,3 +401,13 @@ def test_caption_kept_in_saved_text_and_searchable(tmp_path: Path) -> None:
     save_notes(lib, fig.id)
     lines = lib.chunks()[fig.sequences[0]].content.splitlines()
     assert lines[1] == "Shell voicings in C" and lines[2].startswith("D-7:")
+
+
+def test_unreadable_cache_file_gives_reindex_hint(db: Lib) -> None:
+    fig = first_figure(db)
+    image_path(db.book.id, fig.image_hash, fig.media_type, db.path).write_bytes(b"garbage")
+
+    with pytest.raises(FigureError) as err:
+        figure_images(fig, db.path)
+    assert "Figure 3-1" in str(err.value)
+    assert str(err.value).endswith(f"run mnemo reindex --book {db.book.id}")
