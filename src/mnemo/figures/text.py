@@ -2,8 +2,42 @@
 
 from __future__ import annotations
 
+from mnemo.figures.transcription import FigureEvent, Transcription
+from mnemo.models import Confidence, FigureKind
+
 
 def placeholder_text(label: str, caption: str) -> str:
     """The chunk text of a figure nobody has transcribed yet."""
     text = f"{label} [figure, not yet transcribed]"
     return f"{text} {caption}" if caption else text
+
+
+def _event_line(event: FigureEvent) -> str:
+    parts = [f"{event.symbol or f'bar {event.bar}'}:"]
+    parts += event.chord_notes
+    if event.degrees:
+        parts.append(f"({' '.join(event.degrees)}, {event.degrees_source})")
+    if event.melody:
+        parts += ["melody", *event.melody]
+    if event.confidence == "low":
+        parts.append(f"(uncertain: {event.unreadable})" if event.unreadable else "(uncertain)")
+    return " ".join(parts)
+
+
+def render_text(
+    label: str,
+    kind: FigureKind,
+    description: str,
+    transcription: Transcription | None,
+    confidence: Confidence,
+) -> str:
+    """The chunk text of a transcribed figure."""
+    if kind != "notation" or transcription is None:
+        return f"{label} [{kind}] {description}"
+    clefs = "/".join(dict.fromkeys(s.clef for s in transcription.staves))
+    lines = [f"{label} [notation: {clefs} clef, {description}; confidence {confidence}]"]
+    lines += [_event_line(e) for e in transcription.events]
+    labels = [x for e in transcription.events for x in e.labels]
+    if labels:
+        lines.append(f"Labels: {'; '.join(labels)}")
+    return "\n".join(lines)
