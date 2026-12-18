@@ -401,9 +401,16 @@ def _caption(tag: Tag) -> str:
     return _normalize_text(tag.get_text(" "))
 
 
+# Content in their own right, never a caption, and never inside one.
+_CONTENT_TAGS = (*_CONTAINER_TAGS, "pre", "table", "ul", "ol", "dl")
+_BLOCK_TAGS = (*_CONTENT_TAGS, "p", "h1", "h2", "h3", "h4", "h5", "h6")
+
+
 def _caption_below(following: list[Tag]) -> str:
-    """A "Figure 4-1. Text" caption in any tag (O'Reilly's h6), unless an image follows it."""
-    if not following or following[0].name == "img" or following[0].find("img"):
+    """A "Figure 4-1. Text" caption in a plain tag (O'Reilly's h6), unless an image follows it."""
+    if not following or following[0].name in _CONTENT_TAGS or following[0].find("img"):
+        return ""
+    if following[0].find(_BLOCK_TAGS):
         return ""
     text = _normalize_text(following[0].get_text(" "))
     match = _MARKER_RE.match(text)

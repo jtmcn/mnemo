@@ -462,3 +462,14 @@ def test_figure_class_marker_splits_label_and_caption(
     assert fig.figure is not None
     assert (fig.figure.label, fig.figure.caption) == (label, caption)
     assert texts(blocks) == ["After."]
+
+
+def test_numbered_example_block_after_an_image_is_not_its_caption(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p><img src="graphics/a.png"/></p><div class="example"><h5>Example 4-1. Sorting</h5>'
+        "<pre>sorted(xs)</pre></div><p>After.</p>",
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Image 1"]
+    assert any("sorted(xs)" in b.content for b in blocks if b.content_type == ContentType.CODE)
