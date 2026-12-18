@@ -17,6 +17,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field
 
 SummaryKind = Literal["fiction", "nonfiction", "reference"]
+FigureKind = Literal["unknown", "notation", "diagram", "photo", "other"]
+Confidence = Literal["high", "medium", "low"]
 
 
 class ContentType(StrEnum):

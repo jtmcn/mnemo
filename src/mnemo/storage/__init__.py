@@ -9,9 +9,11 @@ Main exports:
 - BookRepository: CRUD operations for books
 - ChunkRepository: CRUD and search operations for chunks
 - SummaryRepository: stored section summaries, overviews and reading progress
+- FigureRepository: EPUB figures and their saved transcriptions
 """
 
 from mnemo.storage.database import get_connection, get_db_path, init_db
+from mnemo.storage.figures import Figure, FigureRepository
 from mnemo.storage.repository import BookRepository, ChunkRepository, SectionRange
 from mnemo.storage.summaries import SummaryRepository
 
@@ -23,4 +25,6 @@ __all__ = [
     "ChunkRepository",
     "SectionRange",
     "SummaryRepository",
+    "Figure",
+    "FigureRepository",
 ]
