@@ -10,12 +10,12 @@ import logging
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from mnemo.chunking import Chunker, ChunkerConfig
 from mnemo.figures.cache import remove_images, write_image
 from mnemo.figures.carry import apply_saved, build_figures, merge_previous
-from mnemo.models import Book, is_boilerplate_section
+from mnemo.models import Book, Chunk, is_boilerplate_section
 from mnemo.parsing import ContentBlock
 from mnemo.storage import (
     BookRepository,
@@ -36,6 +36,16 @@ class NothingToEmbed(ValueError):
     Re-running the embedding step can never produce vectors for this book,
     so callers must not advise a retry.
     """
+
+
+def vector_metadata(chunk: Chunk) -> dict[str, Any]:
+    """The metadata stored with a chunk's vector."""
+    return {
+        "book_id": chunk.book_id,
+        "content_type": chunk.content_type.value,
+        "section_path": " > ".join(chunk.section_path) if chunk.section_path else "",
+        "sequence": chunk.sequence,
+    }
 
 
 def embed_book(
@@ -105,15 +115,7 @@ def embed_book(
         embeddings = embedder.embed_batch(texts)
 
         ids = [chunk.id for chunk in batch]
-        metadatas = [
-            {
-                "book_id": chunk.book_id,
-                "content_type": chunk.content_type.value,
-                "section_path": " > ".join(chunk.section_path) if chunk.section_path else "",
-                "sequence": chunk.sequence,
-            }
-            for chunk in batch
-        ]
+        metadatas = [vector_metadata(chunk) for chunk in batch]
 
         store.add(
             ids=ids,
