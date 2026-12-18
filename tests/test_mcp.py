@@ -2527,6 +2527,17 @@ class TestReindexAllBooks:
         assert "0 failed" in result
         assert "same file as bbb222" in result
 
+    def test_reindex_reports_figures_and_stale_summaries(self):
+        from mnemo.mcp.tools_books import _reindex_all_books_impl
+
+        rows = ReindexReport(
+            (ReindexRow("abc123", "B", "success", 42, figures=3, stale_summaries=2),)
+        )
+        with patch("mnemo.services.book_service.reindex", return_value=rows):
+            result = _reindex_all_books_impl()
+
+        assert "42 chunks; 3 figures; 2 summaries now stale" in result
+
     def test_reindex_success(self):
         """Reindex with successful books returns markdown summary."""
         from mnemo.mcp.tools_books import _reindex_all_books_impl

@@ -526,7 +526,7 @@ class TestReindex:
         mock_list.return_value = [MagicMock()]
         mock_reindex.return_value = ReindexReport(
             (
-                ReindexRow("aaa111", "A", "success", 5),
+                ReindexRow("aaa111", "A", "success", 5, figures=2, stale_summaries=1),
                 ReindexRow("bbb222", "B", "partial", 4, "rate limited"),
                 ReindexRow("ccc333", "C", "merged", 0, "same file as aaa111"),
                 ReindexRow("ddd444", "D", "skipped", 0, "EPUB file not found"),
@@ -541,6 +541,8 @@ class TestReindex:
                     "title": "A",
                     "status": "success",
                     "chunks": 5,
+                    "figures": 2,
+                    "stale_summaries": 1,
                     "error": None,
                 },
                 {
@@ -548,6 +550,8 @@ class TestReindex:
                     "title": "B",
                     "status": "partial",
                     "chunks": 4,
+                    "figures": 0,
+                    "stale_summaries": 0,
                     "error": "rate limited",
                 },
                 {
@@ -555,6 +559,8 @@ class TestReindex:
                     "title": "C",
                     "status": "merged",
                     "chunks": 0,
+                    "figures": 0,
+                    "stale_summaries": 0,
                     "error": "same file as aaa111",
                 },
                 {
@@ -562,6 +568,8 @@ class TestReindex:
                     "title": "D",
                     "status": "skipped",
                     "chunks": 0,
+                    "figures": 0,
+                    "stale_summaries": 0,
                     "error": "EPUB file not found",
                 },
                 {
@@ -569,6 +577,8 @@ class TestReindex:
                     "title": "E",
                     "status": "failed",
                     "chunks": 0,
+                    "figures": 0,
+                    "stale_summaries": 0,
                     "error": "parse error",
                 },
             ],
@@ -601,6 +611,23 @@ class TestReindex:
             "1 succeeded, 1 without embeddings, 0 skipped, 1 failed"
         )
         assert result.exit_code == 1
+
+    @patch("mnemo.services.book_service.reindex")
+    @patch("mnemo.storage.BookRepository.list_all")
+    @patch("mnemo.storage.get_connection")
+    @patch("mnemo.storage.init_db")
+    def test_reindex_reports_figures_and_stale_summaries(
+        self, mock_init, mock_conn, mock_list, mock_reindex
+    ):
+        mock_list.return_value = [MagicMock()]
+        mock_reindex.return_value = ReindexReport(
+            (ReindexRow("aaa111", "A", "success", 5, figures=2, stale_summaries=1),)
+        )
+        verbose = _plain(runner.invoke(app, ["reindex", "--verbose"]).stdout)
+        assert "OK A (aaa111) - 5 chunks, 2 figures " in verbose
+        assert "A (aaa111): 1 summary no longer matches the text" in verbose
+        quiet = _plain(runner.invoke(app, ["reindex"]).stdout)
+        assert "A (aaa111): 1 summary no longer matches the text" in quiet
 
     @patch("mnemo.services.book_service.reindex")
     @patch("mnemo.storage.BookRepository.list_all")

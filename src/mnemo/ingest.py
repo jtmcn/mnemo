@@ -13,11 +13,15 @@ from pathlib import Path
 from typing import Literal
 
 from mnemo.chunking import Chunker, ChunkerConfig
+from mnemo.figures.cache import remove_images, write_image
+from mnemo.figures.carry import apply_saved, build_figures, merge_previous
 from mnemo.models import Book, is_boilerplate_section
 from mnemo.parsing import ContentBlock
 from mnemo.storage import (
     BookRepository,
     ChunkRepository,
+    Figure,
+    FigureRepository,
     SummaryRepository,
     get_connection,
     init_db,
@@ -164,6 +168,27 @@ class Stored:
     chunks: int
     embedding: EmbedStatus
     embed_error: str | None = None
+    figures: int = 0
+
+
+def _refresh_cache(
+    book_id: str,
+    blocks: list[ContentBlock],
+    figures: list[Figure],
+    replaces: frozenset[str],
+    db_path: Path | None,
+) -> None:
+    """Cache the book's images and drop files no current figure uses."""
+    # A missing file is rewritten, so reindex repairs a hand-deleted cache.
+    try:
+        for block in blocks:
+            if block.figure is not None:
+                write_image(book_id, block.figure.data, block.figure.media_type, db_path)
+        for old_id in replaces - {book_id}:
+            remove_images(old_id, None, db_path)
+        remove_images(book_id, {f.image_hash for f in figures}, db_path)
+    except OSError as e:
+        logger.warning("Updating the figure cache failed for %s: %s", book_id, e)
 
 
 def store_book(
@@ -179,25 +204,35 @@ def store_book(
     """Chunk, store and optionally embed `book`, removing the books in `replaces`.
 
     Executes a decision intake already made: no duplicate lookups, no policy.
-    Raises only before the commit, when nothing has changed.
+    Raises only before the commit, when nothing has changed. Saved figure
+    transcriptions of the replaced books carry over by image href.
     """
-    chunks = Chunker(chunker_config).chunk(book.id, blocks)
-
     init_db(db_path)
     conn = get_connection(db_path)
     try:
         book_repo = BookRepository(conn)
         chunk_repo = ChunkRepository(conn)
         summary_repo = SummaryRepository(conn)
+        figure_repo = FigureRepository(conn)
+        # Read before the delete: the cascade takes the figure rows with the book.
+        previous = [f for old_id in sorted(replaces) for f in figure_repo.list_by_book(old_id)]
+        kept = merge_previous(previous, book.id)
+        blocks = apply_saved(blocks, kept)
+        chunks = Chunker(chunker_config).chunk(book.id, blocks)
+        figures = build_figures(book.id, blocks, chunks, kept)
         for stale_id in replaces:
             book_repo.delete(stale_id, commit=False)
             # Summaries have no FK; move them in the same transaction.
             summary_repo.repoint(stale_id, book.id, commit=False)
         book_repo.add(book, commit=False)
         chunk_repo.add_many(chunks, commit=False)
+        figure_repo.add_many(figures, commit=False)
         conn.commit()
     finally:
         conn.close()
+
+    _refresh_cache(book.id, blocks, figures, replaces, db_path)
+    n_figures = len(figures)
 
     # Past the commit the book is durable, so vector trouble is partial success.
     if replaces:
@@ -205,18 +240,24 @@ def store_book(
             _delete_vectors(set(replaces), chroma_path)
         except Exception as e:
             logger.info("Removing old vectors failed for %s: %s", book.id, e)
-            return Stored(book, len(chunks), "failed", f"Old vectors could not be removed: {e}")
+            return Stored(
+                book,
+                len(chunks),
+                "failed",
+                f"Old vectors could not be removed: {e}",
+                n_figures,
+            )
 
     if not embed:
-        return Stored(book, len(chunks), "not_requested")
+        return Stored(book, len(chunks), "not_requested", figures=n_figures)
     try:
         embed_book(book.id, db_path=db_path, chroma_path=chroma_path)
     except NothingToEmbed:
-        return Stored(book, len(chunks), "nothing_to_embed")
+        return Stored(book, len(chunks), "nothing_to_embed", figures=n_figures)
     except Exception as e:
         logger.info("Embedding failed for %s (%s): %s", book.id, book.title, e)
-        return Stored(book, len(chunks), "failed", str(e))
-    return Stored(book, len(chunks), "embedded")
+        return Stored(book, len(chunks), "failed", str(e), n_figures)
+    return Stored(book, len(chunks), "embedded", figures=n_figures)
 
 
 def remove_book(
@@ -245,6 +286,11 @@ def remove_book(
     SummaryRepository(conn).delete_book(book_id, commit=False)
     conn.commit()
     conn.close()
+
+    try:
+        remove_images(book_id, None, db_path)
+    except OSError as e:
+        logger.warning("Removing cached figures failed for %s: %s", book_id, e)
 
     # Delete vectors (if any)
     try:

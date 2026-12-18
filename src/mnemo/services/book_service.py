@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 
 from mnemo.ingest import Stored, carry_over, store_book
 from mnemo.parsing import SUPPORTED_FORMATS, ContentBlock, hash_file, parse_book
+from mnemo.services.summary_service import stale_count
 from mnemo.storage import BookRepository, get_connection, init_db
 
 if TYPE_CHECKING:
@@ -311,6 +312,7 @@ class ReindexRow:
 
     `partial` stored but did not embed; `merged` was folded into a byte-identical
     entry. `message` says why a row is not a plain success; empty when it is.
+    `stale_summaries` counts section summaries the new chunks no longer match.
     """
 
     book_id: str
@@ -318,6 +320,8 @@ class ReindexRow:
     status: ReindexStatus
     chunks: int
     message: str = ""
+    figures: int = 0
+    stale_summaries: int = 0
 
 
 @dataclass(frozen=True)
@@ -419,6 +423,8 @@ def reindex(
                     "partial",
                     stored.chunks,
                     stored.embed_error or "embedding failed",
+                    stored.figures,
+                    _stale_summaries(stored.book.id, db_path),
                 )
             )
             # Every Book embeds the same way, so the rest would fail too, losing their vectors.
@@ -436,9 +442,23 @@ def reindex(
         if stored.book.id != book.id:
             rows.append(_merged(book, stored.book.id))
         else:
-            rows.append(ReindexRow(stored.book.id, stored.book.title, "success", stored.chunks))
+            rows.append(
+                ReindexRow(
+                    stored.book.id,
+                    stored.book.title,
+                    "success",
+                    stored.chunks,
+                    figures=stored.figures,
+                    stale_summaries=_stale_summaries(stored.book.id, db_path),
+                )
+            )
 
     return ReindexReport(_relabel_folded(rows, file_hashes, db_path))
+
+
+def _stale_summaries(book_id: str, db_path: Path | None) -> int:
+    with closing(get_connection(db_path)) as conn:
+        return stale_count(book_id, conn)
 
 
 def _current_hash(book: Book) -> str | None:

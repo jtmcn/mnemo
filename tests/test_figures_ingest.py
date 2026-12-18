@@ -1,0 +1,319 @@
+"""Figures stored at ingest, cached on disk, and kept through reindex."""
+
+from __future__ import annotations
+
+import shutil
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from mnemo import ingest as ingest_module
+from mnemo.figures.cache import image_path
+from mnemo.figures.text import placeholder_text
+from mnemo.ingest import remove_book
+from mnemo.models import Book, Chunk, ContentType
+from mnemo.services.book_service import intake, reindex
+from mnemo.services.summary_service import save_section_summary
+from mnemo.storage import (
+    ChunkRepository,
+    Figure,
+    FigureRepository,
+    SummaryRepository,
+    get_connection,
+)
+from tests.fixtures.epub_factory import create_test_epub
+
+RENDERED = "Figure 3-1 [notation C4 E4 G4]"
+
+
+def png(width: int, height: int, shade: int = 255) -> bytes:
+    out = BytesIO()
+    Image.new("L", (width, height), shade).save(out, format="PNG")
+    return out.getvalue()
+
+
+def figure_html(*items: tuple[str, str]) -> str:
+    parts = ["<p>Intro prose before the figures.</p>"]
+    for label, src in items:
+        parts.append(f'<p class="figure"><strong>{label}</strong></p>')
+        parts.append(f'<p class="image"><img src="{src}"/></p>')
+        parts.append(f"<p>Prose after {label}.</p>")
+    return "".join(parts)
+
+
+TWO_FIGURES = figure_html(("Figure 3-1", "graphics/a.png"), ("Figure 3-2", "graphics/b.png"))
+TWO_IMAGES = {"graphics/a.png": png(200, 120), "graphics/b.png": png(300, 150)}
+
+
+def write_epub(path: Path, content: str, images: dict[str, bytes], title: str = "Jazz") -> Path:
+    return create_test_epub(
+        title=title,
+        chapters=[{"title": "Chapter 3", "content": content}],
+        output_path=path,
+        images=images,
+    )
+
+
+def ingest(path: Path, db: Path) -> Book:
+    outcome = intake(path, embed=False, db_path=db, chroma_path=db.parent / "chroma")
+    assert outcome.book is not None, outcome
+    return outcome.book
+
+
+def run_reindex(book_ids: list[str], db: Path):
+    return reindex(book_ids=book_ids, embed=False, db_path=db, chroma_path=db.parent / "chroma")
+
+
+def figures_of(book_id: str, db: Path) -> list[Figure]:
+    conn = get_connection(db)
+    try:
+        return FigureRepository(conn).list_by_book(book_id)
+    finally:
+        conn.close()
+
+
+def chunk_at(book_id: str, sequence: int, db: Path) -> Chunk:
+    conn = get_connection(db)
+    try:
+        return ChunkRepository(conn).get_by_book(book_id)[sequence]
+    finally:
+        conn.close()
+
+
+def transcribe(
+    fig: Figure, db: Path, at: str = "2026-12-18T10:00:00Z", rendered: str = RENDERED
+) -> None:
+    conn = get_connection(db)
+    try:
+        FigureRepository(conn).save_transcription(
+            fig.id,
+            kind="notation",
+            transcription={"events": []},
+            rendered=rendered,
+            confidence="high",
+            transcribed_by="test",
+            prompt_version="transcribe-figures/1",
+            transcribed_at=at,
+        )
+        for seq in fig.sequences:
+            conn.execute(
+                "UPDATE chunks SET content = ?, content_type = ? "
+                "WHERE book_id = ? AND sequence = ?",
+                (rendered, ContentType.NOTATION.value, fig.book_id, seq),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_ingest_stores_one_row_per_image_and_caches_it(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+
+    figs = figures_of(book.id, db)
+    assert [f.label for f in figs] == ["Figure 3-1", "Figure 3-2"]
+    assert [f.href for f in figs] == ["graphics/a.png", "graphics/b.png"]
+    assert (figs[0].width, figs[0].height) == (200, 120)
+    assert figs[0].section_path == ["Chapter 3"]
+    for f in figs:
+        [seq] = f.sequences
+        chunk = chunk_at(book.id, seq, db)
+        assert chunk.content_type == ContentType.FIGURE
+        assert chunk.content == placeholder_text(f.label, "")
+    cached = image_path(book.id, figs[0].image_hash, "image/png", db)
+    assert cached.exists()
+    assert cached.read_bytes() == TWO_IMAGES["graphics/a.png"]
+    assert cached.parent == tmp_path / "figures" / book.id
+
+
+def test_repeated_image_is_one_row_with_two_sequences(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    html = figure_html(("Figure 3-1", "graphics/a.png"), ("Figure 3-9", "graphics/a.png"))
+    book = ingest(write_epub(tmp_path / "b.epub", html, {"graphics/a.png": png(200, 120)}), db)
+
+    figs = figures_of(book.id, db)
+    assert len(figs) == 1 and len(figs[0].sequences) == 2
+    for seq in figs[0].sequences:
+        assert chunk_at(book.id, seq, db).content_type == ContentType.FIGURE
+
+
+def test_reindex_keeps_transcription_and_figure_id(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    fig = figures_of(book.id, db)[0]
+    transcribe(fig, db)
+
+    [row] = run_reindex([book.id], db).rows
+    assert row.status == "success"
+
+    conn = get_connection(db)
+    after = FigureRepository(conn).get(fig.id)
+    conn.close()
+    assert after is not None
+    assert after.rendered == RENDERED and after.kind == "notation" and not after.stale
+    assert after.transcription == {"events": []}
+    chunk = chunk_at(book.id, after.sequences[0], db)
+    assert chunk.content == after.rendered and chunk.content_type == ContentType.NOTATION
+    other = figures_of(book.id, db)[1]
+    assert chunk_at(book.id, other.sequences[0], db).content_type == ContentType.FIGURE
+
+
+def test_reindex_with_changed_image_marks_stale_and_emits_placeholder(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    path = write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES)
+    book = ingest(path, db)
+    fig = figures_of(book.id, db)[0]
+    transcribe(fig, db)
+    write_epub(path, TWO_FIGURES, {**TWO_IMAGES, "graphics/a.png": png(200, 120, shade=0)})
+
+    # Twice: a stale row must not hand its old text back once its hash is current.
+    for _ in range(2):
+        run_reindex([book.id], db)
+        conn = get_connection(db)
+        after = FigureRepository(conn).get(fig.id)
+        conn.close()
+        assert after is not None and after.stale
+        assert after.rendered == RENDERED and after.transcription == {"events": []}
+        assert after.image_hash != fig.image_hash
+        chunk = chunk_at(book.id, after.sequences[0], db)
+        assert chunk.content == placeholder_text("Figure 3-1", "")
+        assert chunk.content_type == ContentType.FIGURE
+        assert image_path(book.id, after.image_hash, "image/png", db).exists()
+        assert not image_path(book.id, fig.image_hash, "image/png", db).exists()
+
+
+def test_reindex_drops_rows_and_files_for_removed_images(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    path = write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES)
+    book = ingest(path, db)
+    gone = figures_of(book.id, db)[1]
+    write_epub(path, figure_html(("Figure 3-1", "graphics/a.png")), TWO_IMAGES)
+
+    [row] = run_reindex([book.id], db).rows
+
+    assert row.figures == 1
+    assert [f.href for f in figures_of(book.id, db)] == ["graphics/a.png"]
+    assert not image_path(book.id, gone.image_hash, "image/png", db).exists()
+
+
+def test_reindex_restores_a_cache_file_deleted_by_hand(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    cached = image_path(book.id, figures_of(book.id, db)[0].image_hash, "image/png", db)
+    cached.unlink()
+
+    run_reindex([book.id], db)
+
+    assert cached.exists()
+
+
+def test_byte_twins_merge_keeping_the_transcribed_row(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    older_file = write_epub(tmp_path / "older.epub", TWO_FIGURES, TWO_IMAGES, title="Older")
+    newer_file = write_epub(
+        tmp_path / "newer.epub", TWO_FIGURES + "<p>Second edition.</p>", TWO_IMAGES, title="Newer"
+    )
+    older = ingest(older_file, db)
+    newer = ingest(newer_file, db)
+    twin_fig = figures_of(newer.id, db)[0]
+    transcribe(twin_fig, db)
+    shutil.copy(newer_file, older_file)
+
+    rows = {r.book_id: r for r in run_reindex([older.id], db).rows}
+
+    assert rows[older.id].status == "success" and rows[newer.id].status == "merged"
+    figs = figures_of(older.id, db)
+    assert [f.href for f in figs] == ["graphics/a.png", "graphics/b.png"]
+    assert figs[0].id == twin_fig.id and figs[0].rendered == RENDERED
+    assert chunk_at(older.id, figs[0].sequences[0], db).content == RENDERED
+    assert not (tmp_path / "figures" / newer.id).exists()
+    assert image_path(older.id, figs[0].image_hash, "image/png", db).exists()
+
+
+def test_byte_twins_both_transcribed_keep_the_newer(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    older_file = write_epub(tmp_path / "older.epub", TWO_FIGURES, TWO_IMAGES, title="Older")
+    newer_file = write_epub(
+        tmp_path / "newer.epub", TWO_FIGURES + "<p>Second edition.</p>", TWO_IMAGES, title="Newer"
+    )
+    older = ingest(older_file, db)
+    newer = ingest(newer_file, db)
+    transcribe(figures_of(older.id, db)[0], db, at="2026-12-01T00:00:00Z", rendered="old take")
+    twin_fig = figures_of(newer.id, db)[0]
+    transcribe(twin_fig, db, at="2026-12-18T00:00:00Z", rendered="new take")
+    shutil.copy(newer_file, older_file)
+
+    run_reindex([older.id], db)
+
+    fig = figures_of(older.id, db)[0]
+    assert fig.id == twin_fig.id and fig.rendered == "new take"
+    assert chunk_at(older.id, fig.sequences[0], db).content == "new take"
+
+
+def test_repeated_image_keeps_its_transcription_in_both_chunks(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    html = figure_html(("Figure 3-1", "graphics/a.png"), ("Figure 3-9", "graphics/a.png"))
+    book = ingest(write_epub(tmp_path / "b.epub", html, {"graphics/a.png": png(200, 120)}), db)
+    transcribe(figures_of(book.id, db)[0], db)
+
+    run_reindex([book.id], db)
+
+    [fig] = figures_of(book.id, db)
+    assert len(fig.sequences) == 2
+    for seq in fig.sequences:
+        chunk = chunk_at(book.id, seq, db)
+        assert chunk.content == RENDERED and chunk.content_type == ContentType.NOTATION
+
+
+def test_cache_write_failure_does_not_undo_the_ingest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> str:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ingest_module, "write_image", fail)
+    db = tmp_path / "m.db"
+    path = write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES)
+
+    outcome = intake(path, embed=False, db_path=db, chroma_path=tmp_path / "chroma")
+
+    assert outcome.status == "added" and outcome.book is not None
+    assert len(figures_of(outcome.book.id, db)) == 2
+
+
+def test_remove_book_deletes_cache_dir(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    assert (tmp_path / "figures" / book.id).is_dir()
+
+    assert remove_book(book.id, db_path=db, chroma_path=tmp_path / "chroma")
+
+    assert not (tmp_path / "figures" / book.id).exists()
+
+
+def test_reindex_report_counts_figures_and_stale_summaries(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    path = write_epub(tmp_path / "b.epub", "<p>Plain prose, no figures yet.</p>", {})
+    book = ingest(path, db)
+    conn = get_connection(db)
+    chunk_repo = ChunkRepository(conn)
+    last = len(chunk_repo.get_by_book(book.id)) - 1
+    save_section_summary(
+        book.id,
+        "nonfiction",
+        [],
+        "Whole book",
+        0,
+        last,
+        "A summary.",
+        chunk_repo=chunk_repo,
+        summary_repo=SummaryRepository(conn),
+    )
+    conn.close()
+    write_epub(path, TWO_FIGURES, TWO_IMAGES)
+
+    [row] = run_reindex([book.id], db).rows
+
+    assert row.figures == 2 and row.stale_summaries == 1

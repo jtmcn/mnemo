@@ -6,6 +6,7 @@ render the `SummaryView` built here.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -118,6 +119,16 @@ def _truncate(unit: Unit, target: int) -> Unit:
 def _is_stale(s: SectionSummary, chunk_repo: ChunkRepository) -> bool:
     current = chunk_repo.fingerprint_range(s.book_id, s.start_sequence, s.end_sequence)
     return current != s.content_fingerprint
+
+
+def stale_count(book_id: str, conn: sqlite3.Connection) -> int:
+    """How many of the book's latest section summaries no longer match their chunks."""
+    chunk_repo, summary_repo = ChunkRepository(conn), SummaryRepository(conn)
+    return sum(
+        _is_stale(s, chunk_repo)
+        for kind in summary_repo.kinds_with_summaries(book_id)
+        for s in summary_repo.latest_section_summaries(book_id, kind)
+    )
 
 
 def _last_sequence(chunk_repo: ChunkRepository, book_id: str) -> int:
