@@ -454,6 +454,27 @@ def _marker_candidates(holder: Tag, used_captions: set[int]) -> Iterator[Tag]:
             return
 
 
+def _cell_labels(img: Tag) -> tuple[str, str]:
+    """(label, caption) from img's table cell, else from its row's imageless cells."""
+    cell = img.find_parent(["td", "th"])
+    if cell is None:
+        return "", ""
+    for tag in cell.find_all(True):
+        caption = _caption(tag)
+        if caption:
+            return _caption_parts(caption)
+    row = cell.find_parent("tr")
+    others = row.find_all(["td", "th"]) if row is not None else []
+    for text in (
+        cell.get_text(" "),
+        " ".join(c.get_text(" ") for c in others if not c.find("img")),
+    ):
+        text = _normalize_text(text)
+        if _MARKER_RE.match(text):
+            return _caption_parts(text)
+    return "", ""
+
+
 def _extract_blocks_from_element(
     element: Tag,
     cursor: _SectionCursor,
@@ -596,6 +617,15 @@ def _extract_blocks_from_element(
                     buffer(text, None)
         return True
 
+    def emit_inner_figures(holder: Tag) -> None:
+        """Figures in a heading or table, after the block it became."""
+        if figures is None:
+            return
+        for img in holder.find_all("img"):
+            raster = figures.raster(img, source_file)
+            if raster is not None:
+                emit_figure(figures, raster, *_cell_labels(img))
+
     def emit(content: str, content_type: ContentType) -> None:
         blocks.append(
             ContentBlock(
@@ -628,6 +658,7 @@ def _extract_blocks_from_element(
                 anchored = cursor.retitle(anchored, " ".join(child.get_text(" ").split()))
             cursor.enter(anchored, int(tag_name[1]) if is_heading else None)
             if is_heading:
+                emit_inner_figures(child)
                 continue
 
         # Check for headings to update section path
@@ -636,6 +667,7 @@ def _extract_blocks_from_element(
             heading_text = child.get_text(strip=True)
             if heading_text:
                 cursor.heading(int(tag_name[1]), heading_text)
+            emit_inner_figures(child)
             continue
 
         # Check for code blocks
@@ -661,6 +693,7 @@ def _extract_blocks_from_element(
             table_text = _table_to_text(child)
             if table_text.strip():
                 emit(table_text, ContentType.TABLE)
+            emit_inner_figures(child)
             continue
 
         # Check for math content

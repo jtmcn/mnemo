@@ -473,3 +473,63 @@ def test_numbered_example_block_after_an_image_is_not_its_caption(tmp_path: Path
     )
     assert [b.figure.label for b in figures(blocks) if b.figure] == ["Image 1"]
     assert any("sorted(xs)" in b.content for b in blocks if b.content_type == ContentType.CODE)
+
+
+def test_image_in_a_table_cell_follows_the_table(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        "<table><tr><th>Chord</th><th>Voicing</th></tr>"
+        '<tr><td>D-7</td><td><img src="graphics/a.png"/></td></tr></table><p>After.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [(b.content_type, b.content) for b in blocks] == [
+        (ContentType.TABLE, blocks[0].content),
+        (ContentType.FIGURE, "Image 1 [figure, not yet transcribed]"),
+        (ContentType.TEXT, "After."),
+    ]
+    assert "D-7" in blocks[0].content
+
+
+def test_marker_in_the_images_table_cell_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<table><tr><td><img src="graphics/a.png"/><p>Figure 2-4. Shells</p></td>'
+        '<td><img src="graphics/b.png"/></td></tr></table>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    labelled = [(b.figure.label, b.figure.caption) for b in figures(blocks) if b.figure]
+    assert labelled == [("Figure 2-4", "Shells"), ("Image 1", "")]
+
+
+def test_marker_in_the_images_table_row_labels_it(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<table><tr><td>Figure 5-1</td><td><img src="graphics/a.png"/></td></tr></table>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Figure 5-1"]
+
+
+def test_image_in_a_heading_keeps_the_heading(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p>Intro.</p><h3>Shell voicings <img src="graphics/a.png"/></h3><p>Body.</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert [(b.content_type, b.content) for b in blocks] == [
+        (ContentType.TEXT, "Intro."),
+        (ContentType.FIGURE, "Image 1 [figure, not yet transcribed]"),
+        (ContentType.TEXT, "Body."),
+    ]
+    assert blocks[1].section_path[-1] == "Shell voicings"
+    assert blocks[2].section_path == blocks[1].section_path
+
+
+def test_tiny_icons_in_headings_and_tables_stay_out(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<h3>Tip <img src="graphics/i.png"/></h3><p>Body.</p>'
+        '<table><tr><td>x <img src="graphics/i.png"/></td></tr></table>',
+        images={"graphics/i.png": png(16, 16)},
+    )
+    assert figures(blocks) == []
