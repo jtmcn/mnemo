@@ -254,6 +254,16 @@ def test_invalid_note_is_rejected_and_nothing_changes(db: Lib) -> None:
     assert status_of(first_figure(db)) == "untranscribed"
 
 
+def test_invalid_transcription_error_carries_pydantic_errors(db: Lib) -> None:
+    bad = {**NOTES, "events": [{"bar": 1, "chord_notes": ["H3"], "confidence": "high"}]}
+
+    with pytest.raises(FigureError) as raised:
+        save_notes(db, first_figure(db).id, transcription=bad)
+
+    assert [e["loc"] for e in raised.value.errors] == [("events", 0)]
+    assert str(raised.value) == "invalid transcription: events.0: not a note name: 'H3'"
+
+
 def test_notation_without_transcription_is_rejected(db: Lib) -> None:
     with pytest.raises(FigureError, match="transcription"):
         save_notes(db, first_figure(db).id, transcription=None)

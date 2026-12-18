@@ -4,7 +4,6 @@ Registers: list_figures, get_figure, save_figure_transcription
 """
 
 import logging
-import re
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -24,24 +23,6 @@ from mnemo.storage.database import get_db_path
 logger = logging.getLogger(__name__)
 
 _BAD_ID = "Error: book_id must be a 6-character identifier"
-_INVALID = "Invalid transcription: "
-
-
-def _condense(message: str) -> str:
-    """Fold pydantic's multi-line report into `location: problem; ...` on one line."""
-    if not message.startswith(_INVALID):
-        return " ".join(message.split())
-    parts: list[str] = []
-    where = ""
-    for line in message.removeprefix(_INVALID).splitlines()[1:]:
-        if line.startswith("    For further information"):
-            continue
-        if not line.startswith(" "):
-            where = line.strip()
-            continue
-        problem = re.sub(r" \[type=.*$", "", line.strip()).removeprefix("Value error, ")
-        parts.append(f"{where}: {problem}")
-    return f"invalid transcription: {'; '.join(parts) or message.removeprefix(_INVALID)}"
 
 
 def _cell(text: str) -> str:
@@ -155,7 +136,7 @@ def _save_figure_transcription_impl(
             chroma_path=chroma_path,
         )
     except (ValueError, LookupError) as e:
-        return f"Error: {_condense(str(e))}"
+        return f"Error: {' '.join(str(e).split())}"
     except sqlite3.OperationalError as e:
         # Usually a reindex holding the write lock past sqlite's timeout.
         return f"Error: could not save ({e}); try again"

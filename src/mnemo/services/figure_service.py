@@ -13,6 +13,7 @@ from typing import Any, Literal, get_args
 
 from PIL import Image
 from pydantic import ValidationError
+from pydantic_core import ErrorDetails
 
 from mnemo.chunking import count_tokens
 from mnemo.figures.cache import image_path
@@ -36,6 +37,18 @@ FigureStatus = Literal["untranscribed", "transcribed", "stale"]
 
 class FigureError(ValueError):
     """A figure request that can't be met; the message says why."""
+
+    def __init__(self, message: str, errors: list[ErrorDetails] | None = None) -> None:
+        super().__init__(message)
+        self.errors = errors or []
+
+
+def _problems(errors: list[ErrorDetails]) -> str:
+    """Pydantic errors as `loc: msg; ...` on one line."""
+    return "; ".join(
+        f"{'.'.join(str(part) for part in e['loc'])}: {e['msg'].removeprefix('Value error, ')}"
+        for e in errors
+    )
 
 
 def status_of(f: Figure) -> FigureStatus:
@@ -110,7 +123,8 @@ def _validated(
         try:
             parsed = Transcription.model_validate(transcription)
         except ValidationError as e:
-            raise FigureError(f"Invalid transcription: {e}") from None
+            errors = e.errors()
+            raise FigureError(f"invalid transcription: {_problems(errors)}", errors) from None
         return parsed, confidence or lowest_confidence(parsed)
     if not description.strip():
         raise FigureError(f"A {kind} figure needs a description")

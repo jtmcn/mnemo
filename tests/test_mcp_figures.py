@@ -139,6 +139,10 @@ def test_save_tool_validation_error_is_one_line(db: Lib) -> None:
     out = _save(db, first_figure(db).id, transcription=bad)
     assert out.startswith("Error: invalid transcription: ")
     assert "\n" not in out and "H4" in out and "[type=" not in out
+    assert out == (
+        "Error: invalid transcription: events.0: not a note name: 'H4'; "
+        "events.1.confidence: Field required"
+    )
 
 
 def test_save_tool_unknown_figure(db: Lib) -> None:
