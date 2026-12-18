@@ -163,12 +163,13 @@ def test_prose_naming_a_figure_labels_it_but_stays(tmp_path: Path) -> None:
     ]
 
 
-def test_a_marker_two_elements_back_labels_the_second_image_too(tmp_path: Path) -> None:
-    # A figure printed as two images under one marker (Figure 2-1 in the Jazz Piano Book).
+def test_a_marker_labels_every_image_in_its_run(tmp_path: Path) -> None:
     blocks = blocks_of(
         tmp_path,
-        '<p class="figure">Figure 2-1</p><p><img src="graphics/a.png"/></p>'
-        '<p><img src="graphics/b.png"/></p><p><img src="graphics/c.png"/></p>',
+        '<p class="figure">Figure 23-20</p><p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="image"><img src="graphics/b.png"/></p>'
+        '<p class="caption">Credit</p>'
+        '<p class="image"><img src="graphics/c.png"/></p>',
         images={
             "graphics/a.png": png(200, 120),
             "graphics/b.png": png(200, 120),
@@ -176,7 +177,17 @@ def test_a_marker_two_elements_back_labels_the_second_image_too(tmp_path: Path) 
         },
     )
     labels = [b.figure.label for b in figures(blocks) if b.figure]
-    assert labels == ["Figure 2-1", "Figure 2-1", "Image 1"]
+    assert labels == ["Figure 23-20"] * 3
+
+
+def test_prose_between_images_ends_the_run(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure">Figure 4-1</p><p><img src="graphics/a.png"/></p>'
+        '<p>Some prose.</p><p><img src="graphics/b.png"/></p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert [b.figure.label for b in figures(blocks) if b.figure] == ["Figure 4-1", "Image 1"]
 
 
 def test_numbering_carries_across_containers_in_a_section(tmp_path: Path) -> None:

@@ -36,6 +36,8 @@ from mnemo.parsing.models import ContentBlock, FigureImage
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ebooklib.epub import EpubBook
 
 logger = logging.getLogger(__name__)
@@ -395,6 +397,24 @@ def _tag_siblings(tag: Tag, before: bool, limit: int) -> list[Tag]:
     return list(itertools.islice((s for s in siblings if isinstance(s, Tag)), limit))
 
 
+def _marker_candidates(holder: Tag) -> Iterator[Tag]:
+    """The two elements before holder's run of image and caption siblings, nearest first."""
+    in_run, seen = True, 0
+    for sibling in holder.previous_siblings:
+        if not isinstance(sibling, Tag):
+            continue
+        if sibling.name == "img" or sibling.find("img") or _caption(sibling):
+            # A marker labels its whole run of images; prose after an image ends the run.
+            if not in_run:
+                return
+            continue
+        in_run = False
+        yield sibling
+        seen += 1
+        if seen == 2:
+            return
+
+
 def _extract_blocks_from_element(
     element: Tag,
     cursor: _SectionCursor,
@@ -452,7 +472,7 @@ def _extract_blocks_from_element(
 
     def figure_labels(holder: Tag) -> tuple[str, str]:
         label = ""
-        for sibling in _tag_siblings(holder, before=True, limit=2):
+        for sibling in _marker_candidates(holder):
             found = _marker(sibling)
             if found:
                 label, whole = found
