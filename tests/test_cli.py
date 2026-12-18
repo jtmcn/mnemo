@@ -1167,6 +1167,51 @@ class TestSummaryCli:
         assert result.exit_code == 0
         assert "Paul [sic] flees." in out.read_text()
 
+    def test_summary_export_epub(self, tmp_path) -> None:
+        from mnemo.epub.parser import EPUBParser
+
+        self._save()
+        out = tmp_path / "recap.epub"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "nonfiction", "-o", str(out)]
+        )
+        assert result.exit_code == 0
+        book, blocks = EPUBParser().parse(out)
+        assert book.title == "Dune — nonfiction recap"
+        assert any("Paul [sic] flees." in b.content for b in blocks)
+
+    def test_summary_export_epub_without_summaries_exits_1(self, tmp_path) -> None:
+        out = tmp_path / "recap.epub"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "nonfiction", "-o", str(out)]
+        )
+        assert result.exit_code == 1
+        assert "No summaries" in result.stderr
+        assert not out.exists()
+
+    def test_summary_export_epub_missing_dir_exits_1(self, tmp_path) -> None:
+        self._save()
+        out = tmp_path / "missing" / "recap.epub"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "nonfiction", "-o", str(out)]
+        )
+        assert result.exit_code == 1
+        assert "Wrote" not in result.output
+        assert not out.exists()
+
+    def test_summary_export_epub_uncertain_fiction_position_exits_1(self, tmp_path) -> None:
+        self.summary_repo.add_position(
+            self.new_position(
+                book_id="abc123", kind="fiction", section_path=("Gone",), through_sequence=1
+            )
+        )
+        out = tmp_path / "recap.epub"
+        result = runner.invoke(
+            app, ["summary", "export", "abc123", "--kind", "fiction", "-o", str(out)]
+        )
+        assert result.exit_code == 1
+        assert not out.exists()
+
     def test_summary_export_stdout(self) -> None:
         self._save()
         result = runner.invoke(app, ["summary", "export", "abc123", "--kind", "nonfiction"])
