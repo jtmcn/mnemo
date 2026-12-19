@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from mnemo.figures.context import CONTEXT_CAP, figure_contexts
 from mnemo.figures.text import chunk_text
 from mnemo.models import ContentType
@@ -73,12 +75,6 @@ def test_context_is_capped_on_a_sentence_boundary() -> None:
     assert len(context) <= CONTEXT_CAP
 
 
-def test_a_single_long_sentence_is_cut_at_the_cap() -> None:
-    long = "Figure 1-1 " + "x" * 900 + "."
-    context = figure_contexts([text(long), fig("Figure 1-1")])["g/a.png"]
-    assert context == long[:CONTEXT_CAP]
-
-
 def test_the_sentence_after_any_figure_is_added() -> None:
     blocks = [
         text("Intro."),
@@ -142,3 +138,85 @@ def test_chunk_text_adds_the_context_line_only_when_present() -> None:
         chunk_text("Figure 1-1 [photo] A piano.", "Figure 1-1 shows it.")
         == "Figure 1-1 [photo] A piano.\nIn the text: Figure 1-1 shows it."
     )
+
+
+def test_sentences_ending_in_a_closing_quote_are_split() -> None:
+    blocks = [
+        fig("Figure 4-8"),
+        text("Play “E-7 and A7.” Then rest. “Figure 4-8 is a II-V.” Next."),
+    ]
+    assert figure_contexts(blocks) == {"g/a.png": "“Figure 4-8 is a II-V.” Play “E-7 and A7.”"}
+
+
+def test_a_hard_cut_ends_on_a_word_boundary() -> None:
+    long = "Figure 1-1 " + "words " * 200 + "end."
+    assert long[CONTEXT_CAP - 1] != " " and long[CONTEXT_CAP] != " "  # a plain cut splits a word
+    context = figure_contexts([text(long), fig("Figure 1-1")])["g/a.png"]
+    assert len(context) <= CONTEXT_CAP and long.startswith(context)
+    assert context.split()[-1] == "words"
+
+
+def test_abbreviations_and_initials_do_not_end_a_sentence() -> None:
+    blocks = [
+        fig("Image 1"),
+        text("Mr. K. Evans played it, e.g. in No. 3 with Dr. Lee. The end. X."),
+    ]
+    assert figure_contexts(blocks) == {
+        "g/a.png": "Mr. K. Evans played it, e.g. in No. 3 with Dr. Lee."
+    }
+
+
+def test_a_lowercase_word_after_a_period_does_not_start_a_sentence() -> None:
+    assert figure_contexts([fig("Image 1"), text("Use a 7. chord here. X.")]) == {
+        "g/a.png": "Use a 7. chord here."
+    }
+
+
+def test_credit_lines_are_left_out() -> None:
+    blocks = [
+        text("Photo © by Lee Tanner In figure 7-3 the root is gone. Photo ©1986 Brian McMillen"),
+        fig("Figure 7-3"),
+        text("Photo © by Phil Bray"),
+        fig("Bill Evans", "g/b.png"),
+        text("Photo ©1989 K. Gypsy Zaboroskie Chick Corea plays. X."),
+        fig("Figure 7-4", "g/c.png"),
+        text("Phil Stern Photo ©1958 Note: To use this book, read music. X."),
+        fig("Image 2", "g/d.png"),
+        text("Photo © by Tom Copi All Rights Reserved These three chords are basic. X."),
+    ]
+    assert figure_contexts(blocks) == {
+        "g/a.png": "In figure 7-3 the root is gone.",
+        "g/b.png": "Chick Corea plays.",
+        "g/c.png": "Note: To use this book, read music.",
+        "g/d.png": "These three chords are basic.",
+    }
+
+
+def test_the_following_sentence_still_fits_after_citing_ones_overflow() -> None:
+    cite = "Figure 1-1 " + "x" * 280 + "."
+    blocks = [
+        text(f"{cite} {cite.replace('x', 'y')} {cite.replace('x', 'z')}"),
+        fig("Figure 1-1"),
+        text("Short one. X."),
+    ]
+    context = figure_contexts(blocks)["g/a.png"]
+    assert context == f"{cite} {cite.replace('x', 'y')} Short one."
+
+
+def test_contexts_scale_to_a_large_book() -> None:
+    blocks: list[ContentBlock] = []
+    for i in range(2000):
+        prose = " ".join(f"See figure {i}-{j} for line {j}." for j in range(20))
+        blocks += [text(prose), fig(f"Figure {i}-1", f"g/{i}.png")]
+    start = time.perf_counter()
+    contexts = figure_contexts(blocks)
+    assert time.perf_counter() - start < 3.0
+    assert contexts["g/7.png"] == "See figure 7-1 for line 1. See figure 8-0 for line 0."
+
+
+def test_a_key_name_after_a_lowercase_word_ends_a_sentence() -> None:
+    blocks = [
+        text("Look at figure 7-2, a II-V-I in the key of C. Play the D-7 chord."),
+        fig("Figure 7-2"),
+    ]
+    assert figure_contexts(blocks) == {"g/a.png": "Look at figure 7-2, a II-V-I in the key of C."}

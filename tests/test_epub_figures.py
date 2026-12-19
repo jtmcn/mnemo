@@ -588,6 +588,8 @@ def test_later_image_with_a_credit_caption_keeps_the_marker(tmp_path: Path) -> N
         "(c) 1959 Fantasy Records",
         "Courtesy of the estate",
         "Photo by Phil Bray",
+        "Photo © by Phil Bray",
+        "Photograph courtesy of the estate",
         "Used by permission of the publisher",
         "Some Music Co. All Rights Reserved.",
         "Reprinted. Used By Permission.",
@@ -617,3 +619,16 @@ def test_first_image_of_a_run_keeps_the_marker_over_a_descriptive_caption(
         images={"graphics/a.png": png(200, 120)},
     )
     assert labelled(blocks) == [("graphics/a.png", "Figure 7-14", "Bill Evans")]
+
+
+@pytest.mark.parametrize("caption", ["Photo of Bill Evans at the Vanguard", "Photo: Bill Evans"])
+def test_a_caption_describing_a_photo_is_not_a_credit(tmp_path: Path, caption: str) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure"><strong>Figure 7-14</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="image"><img src="graphics/b.png"/></p>'
+        f'<p class="caption">{caption}</p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert [label for _, label, _ in labelled(blocks)] == ["Figure 7-14", caption]

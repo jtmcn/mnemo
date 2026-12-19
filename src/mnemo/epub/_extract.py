@@ -28,6 +28,7 @@ from mnemo.epub._models import (
     MATHML_ELEMENTS,
 )
 from mnemo.epub._scripts import inline_scripts, script_classes
+from mnemo.figures.credit import CREDIT_RE
 from mnemo.figures.text import placeholder_text
 from mnemo.models import ContentType
 from mnemo.parsing.models import ContentBlock, FigureImage
@@ -454,13 +455,6 @@ def _marker_candidates(holder: Tag, used_captions: set[int]) -> Iterator[Tag]:
             return
 
 
-_CREDIT_RE = re.compile(
-    r"^(copyright|©|\(c\)|courtesy|photo\b|used by permission)|all rights reserved"
-    r"|used by permission",
-    re.IGNORECASE,
-)
-
-
 def _image_between(marker: Tag, holder: Tag) -> bool:
     """Whether an image sits between marker and holder, so holder isn't the run's first."""
     for sibling in holder.previous_siblings:
@@ -577,7 +571,7 @@ def _extract_blocks_from_element(
         if below:
             used_captions.add(id(following[0]))
         # A later image of the run with its own descriptive caption is a figure of its own.
-        if later and below and not _MARKER_RE.match(below) and not _CREDIT_RE.search(below):
+        if later and below and not _MARKER_RE.match(below) and not CREDIT_RE.search(below):
             return below, ""
         if label:
             return label, " ".join(filter(None, (caption, below)))
