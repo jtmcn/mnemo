@@ -44,6 +44,14 @@ class TestServerSetup:
         assert "get_book_chunks" in tool_names
         assert "reindex_all_books" in tool_names
 
+    async def test_search_accepts_figure_and_notation_filters(self):
+        from mnemo.mcp.server import mcp
+
+        tool = next(t for t in await mcp.list_tools() if t.name == "search_books")
+        allowed = tool.parameters["properties"]["content_type"]
+        values = {v for branch in allowed["anyOf"] for v in branch.get("enum", [])}
+        assert {"figure", "notation"} <= values
+
     async def test_sync_tools_run_on_the_event_loop_thread(self):
         """Sync tools share a thread-bound SQLite connection, so none may be threaded."""
         import inspect
@@ -51,7 +59,7 @@ class TestServerSetup:
         from mnemo.mcp.server import mcp
 
         sync_tools = [t for t in await mcp.list_tools() if not inspect.iscoroutinefunction(t.fn)]
-        assert len(sync_tools) == 13
+        assert len(sync_tools) == 16
         threaded = [t.name for t in sync_tools if t.run_in_thread]
         assert threaded == []
 
@@ -2526,6 +2534,17 @@ class TestReindexAllBooks:
         assert "1 merged" in result
         assert "0 failed" in result
         assert "same file as bbb222" in result
+
+    def test_reindex_reports_figures_and_stale_summaries(self):
+        from mnemo.mcp.tools_books import _reindex_all_books_impl
+
+        rows = ReindexReport(
+            (ReindexRow("abc123", "B", "success", 42, figures=3, stale_summaries=2),)
+        )
+        with patch("mnemo.services.book_service.reindex", return_value=rows):
+            result = _reindex_all_books_impl()
+
+        assert "42 chunks; 3 figures; 2 summaries now stale" in result
 
     def test_reindex_success(self):
         """Reindex with successful books returns markdown summary."""

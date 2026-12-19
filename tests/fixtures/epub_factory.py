@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ def create_test_epub(
     chapters: list[dict[str, Any]] | None = None,
     output_path: Path | None = None,
     raw_creators: list[str] | None = None,
+    images: dict[str, bytes] | None = None,
+    cover: bytes | None = None,
 ) -> Path:
     """Create a minimal test EPUB file.
 
@@ -30,6 +33,8 @@ def create_test_epub(
         output_path: Where to save the EPUB (temp file if None)
         raw_creators: Raw dc:creator strings added as-is (bypasses add_author splitting).
             Use this to test semicolon-delimited author strings like "Smith; Jones".
+        images: Manifest path (relative to the chapter files) to image bytes
+        cover: Cover image bytes, stored as cover.png
 
     Returns:
         Path to the created EPUB file
@@ -94,6 +99,14 @@ def create_test_epub(
         book.add_item(chapter)
         epub_chapters.append(chapter)
         toc_items.append(chapter)
+
+    for i, (path, data) in enumerate((images or {}).items()):
+        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        book.add_item(
+            epub.EpubItem(uid=f"img{i}", file_name=path, media_type=media_type, content=data)
+        )
+    if cover is not None:
+        book.set_cover("cover.png", cover, create_page=False)
 
     # Set TOC and spine
     book.toc = toc_items

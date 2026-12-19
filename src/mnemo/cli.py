@@ -538,6 +538,8 @@ def reindex(
                 "title": r.title,
                 "status": r.status,
                 "chunks": r.chunks,
+                "figures": r.figures,
+                "stale_summaries": r.stale_summaries,
                 "error": r.message or None,
             }
             for r in report.rows
@@ -555,12 +557,25 @@ def reindex(
     if verbose:
         for r in report.rows:
             detail = f"{r.chunks} chunks" if r.status in ("success", "partial") else ""
+            if r.figures:
+                detail += f", {r.figures} figures"
             if r.status == "partial":
                 detail += ", no embeddings"
             if r.message:
                 detail = f"{detail}: {r.message}" if detail else r.message
             console.print(
                 f"  {labels[r.status]} {escape(r.title)} ({r.book_id}) - {escape(detail)}"
+            )
+    for r in report.rows:
+        if r.stale_summaries:
+            what = (
+                "summary no longer matches"
+                if r.stale_summaries == 1
+                else "summaries no longer match"
+            )
+            console.print(
+                f"  [yellow]{escape(r.title)} ({r.book_id}): {r.stale_summaries} "
+                f"{what} the text[/yellow]"
             )
 
     colours = {"success": "green", "failed": "red"}

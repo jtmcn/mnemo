@@ -269,6 +269,13 @@ class TestVectorStoreDelete:
         assert count == 0
         assert populated_store.count() == 3
 
+    def test_delete_ids_removes_only_those(self, populated_store):
+        """Deleting by id leaves other vectors; unknown ids and [] are no-ops."""
+        populated_store.delete_ids(["book1-1", "missing"])
+        populated_store.delete_ids([])
+        assert populated_store.count() == 2
+        assert populated_store.count(book_id="book1") == 1
+
     def test_count_by_book(self, populated_store):
         """Can count vectors for a specific book."""
         assert populated_store.count(book_id="book1") == 2

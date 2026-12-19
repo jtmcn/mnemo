@@ -11,9 +11,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
-SKILLS = ("summarize-fiction", "outline-nonfiction", "map-reference")
+SKILLS = ("summarize-fiction", "outline-nonfiction", "map-reference", "transcribe-figures")
 TOOL_LIKE = re.compile(r"^(get|save|set|list|delete|search)_[a-z_]+$")
 COMMON_TOOLS = ("get_summaries", "save_section_summary", "save_book_overview", "get_book_chunks")
+FIGURE_TOOLS = ("list_figures", "get_figure", "save_figure_transcription")
 
 
 def _skill_text(name: str) -> str:
@@ -47,6 +48,9 @@ async def test_skills_reference_only_real_tools(name: str) -> None:
     mentioned = {re.split(r"\(", span, maxsplit=1)[0].strip() for span in spans}
     tool_like = {m for m in mentioned if TOOL_LIKE.match(m)}
     assert tool_like - tools == set()
+    if name == "transcribe-figures":
+        assert set(FIGURE_TOOLS) <= mentioned
+        return
     for tool in COMMON_TOOLS:
         assert tool in mentioned, tool
     if name == "map-reference":

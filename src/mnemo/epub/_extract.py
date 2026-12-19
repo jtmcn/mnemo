@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import itertools
+import logging
+import posixpath
 import re
 import warnings
 from dataclasses import dataclass, field, replace
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
-from bs4.element import NavigableString
+from bs4.element import CData, NavigableString
+from PIL import Image
 
 from mnemo.epub._classify import (
     _detect_code_language,
@@ -22,14 +28,20 @@ from mnemo.epub._models import (
     MATHML_ELEMENTS,
 )
 from mnemo.epub._scripts import inline_scripts, script_classes
+from mnemo.figures.credit import CREDIT_RE
+from mnemo.figures.text import placeholder_text
 from mnemo.models import ContentType
-from mnemo.parsing.models import ContentBlock
+from mnemo.parsing.models import ContentBlock, FigureImage
 
 # EPUB content is XHTML but lxml HTML parser handles real-world EPUBs better
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from ebooklib.epub import EpubBook
+
+logger = logging.getLogger(__name__)
 
 
 def _infer_front_matter_label(href: str) -> list[str] | None:
@@ -81,16 +93,18 @@ def extract_content(
     epub_book: EpubBook,
     toc_mapping: dict[str, list[str]],
     default_language: str | None = None,
+    cover_href: str | None = None,
 ) -> list[ContentBlock]:
     """Extract content blocks from EPUB items with type detection.
 
     Iterates through EPUB items in spine order, parsing HTML and detecting
-    content types (code, tables, diagrams, math, text).
+    content types (code, tables, diagrams, math, figures, text).
 
     Args:
         epub_book: Parsed EPUB book object from ebooklib
         toc_mapping: Mapping of item hrefs to section paths
         default_language: Default language for untagged code blocks
+        cover_href: Manifest href of the cover image, never taken as a figure
 
     Returns:
         List of ContentBlock items in document order
@@ -100,6 +114,7 @@ def extract_content(
     blocks: list[ContentBlock] = []
     # TOC paths corrected from their headings, shared so later entries see the fix.
     retitled: dict[tuple[str, ...], list[str]] = {}
+    figures = _Figures(epub_book, cover_href)
     classes = script_classes(
         _decoded(item.get_content()) for item in epub_book.get_items_of_type(ebooklib.ITEM_STYLE)
     )
@@ -148,7 +163,7 @@ def extract_content(
 
         # Extract blocks from body
         cursor = _SectionCursor(section_path, anchors, retitled=retitled)
-        item_blocks = _extract_blocks_from_element(body, cursor, href, default_language)
+        item_blocks = _extract_blocks_from_element(body, cursor, href, default_language, figures)
         blocks.extend(item_blocks)
 
     return blocks
@@ -293,12 +308,188 @@ def _anchored_path(tag: Tag, anchors: dict[str, list[str]], deep: bool) -> list[
 
 _CONTAINER_TAGS = ("div", "section", "article", "aside", "blockquote", "figure")
 
+_RASTER_TYPES = frozenset({"image/jpeg", "image/png", "image/gif"})
+_MIN_FIGURE_PX = 64
+# The number must hold a digit or be roman, so "Figure out" and "Example of" aren't labels.
+_MARKER_RE = re.compile(r"^(Figure|Fig\.|Example|Plate)\s+([\w.-]*\d[\w.-]*|[IVXLC]+\b)")
+
+
+@dataclass(frozen=True)
+class _Raster:
+    href: str
+    data: bytes
+    media_type: str
+    width: int
+    height: int
+
+
+@dataclass
+class _Figures:
+    """Book-wide figure state: image lookups and "Image N" counts per section."""
+
+    book: EpubBook
+    cover_href: str | None
+    counts: dict[tuple[str, ...], int] = field(default_factory=dict)
+    rasters: dict[str, _Raster | None] = field(default_factory=dict)
+
+    def raster(self, img: Tag, source_file: str) -> _Raster | None:
+        """The image an <img> shows, if it is big enough to be a figure."""
+        src = img.get("src")
+        if not isinstance(src, str) or not src.strip():
+            return None
+        path = unquote(src.strip().split("#", 1)[0])
+        href = posixpath.normpath(posixpath.join(posixpath.dirname(source_file), path))
+        if href not in self.rasters:
+            self.rasters[href] = self._load(href)
+        return self.rasters[href]
+
+    def _load(self, href: str) -> _Raster | None:
+        item = self.book.get_item_with_href(href)
+        if item is None:
+            logger.debug("Skipping image %s: no manifest item", href)
+            return None
+        if href == self.cover_href:
+            logger.debug("Skipping image %s: the cover", href)
+            return None
+        media_type = item.media_type
+        if media_type not in _RASTER_TYPES:
+            logger.debug("Skipping image %s: %s is not raster", href, media_type)
+            return None
+        content = item.get_content()
+        data = content.encode() if isinstance(content, str) else content
+        try:
+            with Image.open(BytesIO(data)) as image:
+                width, height = image.size
+        except (OSError, Image.DecompressionBombError) as e:
+            logger.debug("Skipping image %s: unreadable (%s)", href, e)
+            return None
+        if width < _MIN_FIGURE_PX or height < _MIN_FIGURE_PX:
+            logger.debug("Skipping image %s: %dx%d is under 64 px", href, width, height)
+            return None
+        return _Raster(href, data, media_type, width, height)
+
+
+def _marker(tag: Tag) -> tuple[str, str, bool] | None:
+    """A figure label in tag, any caption with it, and whether tag holds only those."""
+    if tag.name == "img" or tag.find("img"):
+        return None
+    text = _normalize_text(tag.get_text(" "))
+    if not text:
+        return None
+    if "figure" in tag.get_attribute_list("class"):
+        return *_caption_parts(text), True
+    match = _MARKER_RE.match(text)
+    if not match:
+        return None
+    label = match.group(0).rstrip(".:")
+    return label, "", label == text.rstrip(".:")
+
+
+def _caption_parts(caption: str) -> tuple[str, str]:
+    """A caption as (label, rest): "Figure 3-1. Foo" gives ("Figure 3-1", "Foo")."""
+    match = _MARKER_RE.match(caption)
+    if not match:
+        return caption, ""
+    return match.group(0).rstrip(".:"), caption[match.end() :].lstrip(" .:-–—")
+
+
+def _caption(tag: Tag) -> str:
+    """The caption text of tag, or "" if it isn't a caption."""
+    if tag.name != "figcaption" and "caption" not in tag.get_attribute_list("class"):
+        return ""
+    if tag.find("img"):
+        return ""
+    return _normalize_text(tag.get_text(" "))
+
+
+# Content in their own right, never a caption, and never inside one.
+_CONTENT_TAGS = (*_CONTAINER_TAGS, "pre", "table", "ul", "ol", "dl")
+_BLOCK_TAGS = (*_CONTENT_TAGS, "p", "h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _caption_below(following: list[Tag]) -> str:
+    """A "Figure 4-1. Text" caption in a plain tag (O'Reilly's h6), unless an image follows it."""
+    if not following or following[0].name in _CONTENT_TAGS or following[0].find("img"):
+        return ""
+    if following[0].find(_BLOCK_TAGS):
+        return ""
+    text = _normalize_text(following[0].get_text(" "))
+    match = _MARKER_RE.match(text)
+    # Caption punctuation after the number keeps prose ("Figure 4-1 shows") out.
+    if not match or not (match.group(0).endswith((".", ":")) or text[match.end() :][:1] in ".:"):
+        return ""
+    if len(following) > 1 and (following[1].name == "img" or following[1].find("img")):
+        return ""
+    return text
+
+
+def _tag_siblings(tag: Tag, before: bool, limit: int) -> list[Tag]:
+    siblings = tag.previous_siblings if before else tag.next_siblings
+    return list(itertools.islice((s for s in siblings if isinstance(s, Tag)), limit))
+
+
+def _marker_candidates(holder: Tag, used_captions: set[int]) -> Iterator[Tag]:
+    """Possible label elements before holder, nearest first.
+
+    A marker labels its whole run of textless siblings (images, anchors) and captions.
+    """
+    in_run, seen = True, 0
+    for sibling in holder.previous_siblings:
+        if not isinstance(sibling, Tag):
+            continue
+        caption = _caption(sibling)
+        if caption or not _normalize_text(sibling.get_text(" ")):
+            if in_run:
+                # A numbered caption above an image labels it, unless the image above took it.
+                if caption and id(sibling) not in used_captions and _MARKER_RE.match(caption):
+                    yield sibling
+                    return
+                continue
+            if caption or sibling.name == "img" or sibling.find("img"):
+                return
+            continue
+        in_run = False
+        yield sibling
+        seen += 1
+        if seen == 2:
+            return
+
+
+def _image_between(marker: Tag, holder: Tag) -> bool:
+    """Whether an image sits between marker and holder, so holder isn't the run's first."""
+    for sibling in holder.previous_siblings:
+        if sibling is marker:
+            return False
+        if isinstance(sibling, Tag) and (sibling.name == "img" or sibling.find("img")):
+            return True
+    return False
+
+
+def _cell_labels(img: Tag) -> tuple[str, str]:
+    """(label, caption) from img's table cell, else from its row's imageless cells."""
+    cell = img.find_parent(["td", "th"])
+    if cell is None:
+        return "", ""
+    row = cell.find_parent("tr")
+    others = [c for c in row.find_all(["td", "th"]) if not c.find("img")] if row else []
+    for scope in ([cell], others):
+        for tag in (t for c in scope for t in (c, *c.find_all(True))):
+            caption = _caption(tag)
+            if caption:
+                return _caption_parts(caption)
+        text = _normalize_text(" ".join(c.get_text(" ") for c in scope))
+        if _MARKER_RE.match(text):
+            return _caption_parts(text)
+    return "", ""
+
 
 def _extract_blocks_from_element(
     element: Tag,
     cursor: _SectionCursor,
     source_file: str,
     default_language: str | None,
+    figures: _Figures | None = None,
+    outer: Callable[[Tag], tuple[str, str] | None] | None = None,
 ) -> list[ContentBlock]:
     """Extract content blocks from an HTML element.
 
@@ -311,19 +502,141 @@ def _extract_blocks_from_element(
         cursor: Section state, advanced by TOC anchors and headings
         source_file: Source EPUB item href
         default_language: Default language for untagged code
+        figures: Book-wide figure state; None extracts no figures
+        outer: The enclosing call's figure-label lookup, for an image alone in this element
 
     Returns:
         List of ContentBlock items
     """
     blocks: list[ContentBlock] = []
     current_text_parts: list[str] = []
+    # The element each buffered part came from, so a figure marker can be taken back out.
+    part_sources: list[Tag | None] = []
+    # Element -> (TEXT block it was flushed into, that block's parts and their sources).
+    flushed: dict[int, tuple[ContentBlock, list[str], list[Tag | None]]] = {}
+    used_captions: set[int] = set()
+
+    def buffer(text: str, source: Tag | None) -> None:
+        current_text_parts.append(text)
+        part_sources.append(source)
 
     def flush_text() -> None:
         if current_text_parts:
             text = _normalize_text(" ".join(current_text_parts))
             if text:
                 emit(text, ContentType.TEXT)
+                parts, sources = list(current_text_parts), list(part_sources)
+                for source in sources:
+                    if source is not None:
+                        flushed[id(source)] = (blocks[-1], parts, sources)
             current_text_parts.clear()
+            part_sources.clear()
+
+    def unbuffer(marker: Tag) -> None:
+        for i, source in enumerate(part_sources):
+            if source is marker:
+                del current_text_parts[i], part_sources[i]
+                return
+        entry = flushed.pop(id(marker), None)
+        if entry is None:
+            return
+        block, parts, sources = entry
+        i = next(i for i, source in enumerate(sources) if source is marker)
+        del parts[i], sources[i]
+        text = _normalize_text(" ".join(parts))
+        if text:
+            block.content = text
+        else:
+            blocks[:] = [b for b in blocks if b is not block]
+
+    def sibling_labels(holder: Tag) -> tuple[str, str] | None:
+        label, caption, later = "", "", False
+        for sibling in _marker_candidates(holder, used_captions):
+            above = _caption(sibling)
+            if above:
+                unbuffer(sibling)
+                # The next caption belongs to the next image.
+                return _caption_parts(above)
+            found = _marker(sibling)
+            if found:
+                label, caption, whole = found
+                later = _image_between(sibling, holder)
+                if whole:
+                    unbuffer(sibling)
+                break
+        following = _tag_siblings(holder, before=False, limit=2)
+        below = _caption(following[0]) if following else ""
+        if not below and not label:
+            below = _caption_below(following)
+        if below:
+            used_captions.add(id(following[0]))
+        # A later image of the run with its own descriptive caption is a figure of its own.
+        if later and below and not _MARKER_RE.match(below) and not CREDIT_RE.search(below):
+            return below, ""
+        if label:
+            return label, " ".join(filter(None, (caption, below)))
+        return _caption_parts(below) if below else None
+
+    def figure_labels(holder: Tag) -> tuple[str, str] | None:
+        """(label, caption) from holder's siblings, else from around this element."""
+        found = sibling_labels(holder)
+        if found is not None or outer is None:
+            return found
+        alone = not any(
+            _normalize_text(c.get_text(" ") if isinstance(c, Tag) else str(c))
+            for c in element.children
+            if c is not holder
+        )
+        return outer(element) if alone else None
+
+    def emit_figure(figures: _Figures, raster: _Raster, label: str, caption: str) -> None:
+        path = cursor.label()
+        if not label:
+            key = tuple(path)
+            figures.counts[key] = figures.counts.get(key, 0) + 1
+            label = f"Image {figures.counts[key]}"
+        image = FigureImage(
+            raster.href, raster.data, raster.media_type, raster.width, raster.height, label, caption
+        )
+        blocks.append(
+            ContentBlock(
+                content=placeholder_text(label, caption),
+                content_type=ContentType.FIGURE,
+                section_path=path,
+                source_file=source_file,
+                figure=image,
+            )
+        )
+        cursor.has_content = True
+
+    def split_on_figures(holder: Tag) -> bool:
+        """Emit holder's figures between its text; False if it has none."""
+        if figures is None:
+            return False
+        imgs = [holder] if holder.name == "img" else holder.find_all("img")
+        rasters = {id(img): figures.raster(img, source_file) for img in imgs}
+        if not any(rasters.values()):
+            return False
+        label, caption = figure_labels(holder) or ("", "")
+        for node in [holder] if holder.name == "img" else holder.descendants:
+            raster = rasters.get(id(node))
+            if raster is not None:
+                flush_text()
+                emit_figure(figures, raster, label, caption)
+            elif type(node) in (NavigableString, CData):
+                text = str(node).strip()
+                if text:
+                    buffer(text, None)
+        return True
+
+    def emit_inner_figures(holder: Tag) -> None:
+        """Figures in a heading or table, after the block it became."""
+        if figures is None:
+            return
+        for img in holder.find_all("img"):
+            raster = figures.raster(img, source_file)
+            if raster is not None:
+                emit_figure(figures, raster, *_cell_labels(img))
 
     def emit(content: str, content_type: ContentType) -> None:
         blocks.append(
@@ -340,10 +653,10 @@ def _extract_blocks_from_element(
         if isinstance(child, NavigableString):
             text = str(child).strip()
             if text:
-                current_text_parts.append(text)
+                buffer(text, None)
             continue
 
-        if not isinstance(child, Tag):
+        if not isinstance(child, Tag) or id(child) in used_captions:
             continue
 
         tag_name = child.name.lower() if child.name else ""
@@ -357,6 +670,7 @@ def _extract_blocks_from_element(
                 anchored = cursor.retitle(anchored, " ".join(child.get_text(" ").split()))
             cursor.enter(anchored, int(tag_name[1]) if is_heading else None)
             if is_heading:
+                emit_inner_figures(child)
                 continue
 
         # Check for headings to update section path
@@ -365,6 +679,7 @@ def _extract_blocks_from_element(
             heading_text = child.get_text(strip=True)
             if heading_text:
                 cursor.heading(int(tag_name[1]), heading_text)
+            emit_inner_figures(child)
             continue
 
         # Check for code blocks
@@ -390,6 +705,7 @@ def _extract_blocks_from_element(
             table_text = _table_to_text(child)
             if table_text.strip():
                 emit(table_text, ContentType.TABLE)
+            emit_inner_figures(child)
             continue
 
         # Check for math content
@@ -407,7 +723,7 @@ def _extract_blocks_from_element(
             if anchored is not None:
                 nested.enter(anchored)
             nested_blocks = _extract_blocks_from_element(
-                child, nested, source_file, default_language
+                child, nested, source_file, default_language, figures, figure_labels
             )
             blocks.extend(nested_blocks)
             if nested_blocks:
@@ -417,12 +733,15 @@ def _extract_blocks_from_element(
                 cursor.adopt(nested)
             continue
 
+        if split_on_figures(child):
+            continue
+
         # For other elements, accumulate their text.
         # Use separator=" " so adjacent inline children (span, em, strong) produce
         # space-separated words instead of joined strings like "astrategy".
         text = child.get_text(separator=" ", strip=True)
         if text:
-            current_text_parts.append(text)
+            buffer(text, child)
 
     flush_text()
     return blocks

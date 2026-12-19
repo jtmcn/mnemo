@@ -2410,3 +2410,13 @@ class TestTerseHitContext:
 
         assert response.context == {}
         assert response.empty_reason is None
+
+
+class TestSearchServiceNotationFilter:
+    def test_content_type_filter_finds_notation_only(self, library):
+        library.add(_prose("voicing"), kind=ContentType.NOTATION)
+        library.add(_prose("voicing"))
+
+        results = library.service().search("voicing", mode="keyword", content_type="notation")
+
+        assert [r.content_type for r in results.results] == ["notation"]

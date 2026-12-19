@@ -29,7 +29,8 @@ CHUNK_RANGE_BUDGET = 40_000
 def _search_books_impl(
     query: str,
     book_id: str | None = None,
-    content_type: Literal["text", "code", "table", "diagram", "math"] | None = None,
+    content_type: Literal["text", "code", "table", "diagram", "math", "figure", "notation"]
+    | None = None,
     top_k: int = 10,
     mode: Literal["hybrid", "semantic", "keyword"] = "hybrid",
     section: str | None = None,
@@ -229,7 +230,8 @@ def _get_book_chunks_impl(
 def search_books(
     query: str,
     book_id: str | None = None,
-    content_type: Literal["text", "code", "table", "diagram", "math"] | None = None,
+    content_type: Literal["text", "code", "table", "diagram", "math", "figure", "notation"]
+    | None = None,
     top_k: int = 10,
     mode: Literal["hybrid", "semantic", "keyword"] = "hybrid",
     section: str | None = None,
@@ -251,7 +253,9 @@ def search_books(
         query: Search query - can be natural language questions, specific terms,
             or code patterns
         book_id: Optional 6-char book ID to search within one book only
-        content_type: Optional filter - "text", "code", "table", "diagram", or "math"
+        content_type: Optional filter - "text", "code", "table", "diagram", "math",
+            "figure" (images not transcribed as music: placeholders, diagrams,
+            photos) or "notation" (transcribed music)
         top_k: Maximum results to return (default 10, max 50)
         mode: Search mode - hybrid (default, recommended), semantic, or keyword
         section: Optional section name to filter results (e.g., 'Chapter 3',

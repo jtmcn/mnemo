@@ -204,6 +204,11 @@ def _reindex_all_books_impl(search_service: SearchService | None = None) -> str:
                 entry += f"{r.chunks} chunks, no embeddings — {r.message}"
             else:
                 entry += f"{labels[r.status]} — {r.message}"
+            if r.figures:
+                entry += f"; {r.figures} figures"
+            if r.stale_summaries:
+                noun = "summary" if r.stale_summaries == 1 else "summaries"
+                entry += f"; {r.stale_summaries} {noun} now stale"
             lines.append(entry)
 
         return "\n".join(lines)

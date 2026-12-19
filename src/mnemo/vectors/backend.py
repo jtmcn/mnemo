@@ -40,6 +40,8 @@ class VectorBackend(Protocol):
 
     def delete_by_book(self, book_id: str) -> int: ...
 
+    def delete_ids(self, ids: list[str]) -> None: ...
+
     def count(self, book_id: str | None = None) -> int: ...
 
     def close(self) -> None: ...
@@ -71,6 +73,9 @@ class _SharedHandle:
 
     def delete_by_book(self, book_id: str) -> int:
         return self._store.delete_by_book(book_id)
+
+    def delete_ids(self, ids: list[str]) -> None:
+        self._store.delete_ids(ids)
 
     def count(self, book_id: str | None = None) -> int:
         return self._store.count(book_id)

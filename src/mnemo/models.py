@@ -17,6 +17,10 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field
 
 SummaryKind = Literal["fiction", "nonfiction", "reference"]
+FigureKind = Literal["unknown", "notation", "diagram", "photo", "other"]
+# "unknown" only marks a figure nobody has transcribed yet.
+SavableKind = Literal["notation", "diagram", "photo", "other"]
+Confidence = Literal["high", "medium", "low"]
 
 
 class ContentType(StrEnum):
@@ -28,6 +32,8 @@ class ContentType(StrEnum):
     - DIAGRAM: ASCII diagrams and visual representations
     - MATH: Mathematical formulas and expressions
     - TABLE: Tabular data converted to searchable text
+    - FIGURE: An image not yet transcribed; one chunk per figure
+    - NOTATION: A figure transcribed to text (e.g. music notation)
     """
 
     TEXT = "text"
@@ -35,6 +41,8 @@ class ContentType(StrEnum):
     DIAGRAM = "diagram"
     MATH = "math"
     TABLE = "table"
+    FIGURE = "figure"
+    NOTATION = "notation"
 
 
 BACKMATTER_SECTIONS = frozenset(

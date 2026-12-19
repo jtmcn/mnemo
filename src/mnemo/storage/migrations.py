@@ -119,6 +119,45 @@ def _migration_011_add_position_fingerprint(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migration_012_add_figures(conn: sqlite3.Connection) -> None:
+    """Add the figures table: one row per distinct image in a book."""
+    conn.executescript(
+        """
+CREATE TABLE IF NOT EXISTS figures (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    href TEXT NOT NULL,
+    image_hash TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    label TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    sequences TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'unknown',
+    transcription TEXT,
+    rendered TEXT,
+    confidence TEXT,
+    transcribed_by TEXT,
+    prompt_version TEXT,
+    transcribed_at TEXT,
+    stale INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(book_id, href)
+);
+CREATE INDEX IF NOT EXISTS idx_figures_book ON figures(book_id);
+"""
+    )
+
+
+def _migration_013_add_figure_caption(conn: sqlite3.Connection) -> None:
+    """Add caption and context to figures; a fresh schema already has them."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(figures)")}
+    if cols and "caption" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN caption TEXT NOT NULL DEFAULT ''")
+    if cols and "context" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN context TEXT NOT NULL DEFAULT ''")
+
+
 # Ordered list of (version_number, migration_function)
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001_add_epub_path),
@@ -132,9 +171,11 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (9, _migration_009_add_summaries),
     (10, _migration_010_add_overview_fingerprint),
     (11, _migration_011_add_position_fingerprint),
+    (12, _migration_012_add_figures),
+    (13, _migration_013_add_figure_caption),
 ]
 
-LATEST_VERSION: int = MIGRATIONS[-1][0]  # 11
+LATEST_VERSION: int = MIGRATIONS[-1][0]  # 13
 
 # --- Version helpers ---
 

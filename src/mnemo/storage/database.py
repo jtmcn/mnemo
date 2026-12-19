@@ -110,6 +110,31 @@ CREATE TABLE IF NOT EXISTS reading_progress (
     through_fingerprint TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_reading_progress_book ON reading_progress(book_id, kind);
+
+CREATE TABLE IF NOT EXISTS figures (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    href TEXT NOT NULL,
+    image_hash TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    label TEXT NOT NULL,
+    section_path TEXT NOT NULL,
+    sequences TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'unknown',
+    transcription TEXT,
+    rendered TEXT,
+    confidence TEXT,
+    transcribed_by TEXT,
+    prompt_version TEXT,
+    transcribed_at TEXT,
+    stale INTEGER NOT NULL DEFAULT 0,
+    caption TEXT NOT NULL DEFAULT '',
+    context TEXT NOT NULL DEFAULT '',
+    UNIQUE(book_id, href)
+);
+CREATE INDEX IF NOT EXISTS idx_figures_book ON figures(book_id);
 """
 
 

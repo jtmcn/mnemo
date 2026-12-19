@@ -71,6 +71,10 @@ class MemoryVectors:
             del self._rows[k]
         return len(doomed)
 
+    def delete_ids(self, ids: list[str]) -> None:
+        for chunk_id in ids:
+            self._rows.pop(chunk_id, None)
+
     def count(self, book_id: str | None = None) -> int:
         return sum(1 for _, m, _ in self._rows.values() if book_id in (None, m.get("book_id")))
 

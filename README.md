@@ -161,6 +161,9 @@ rm -rf ~/.mnemo/chroma && mnemo reindex
   take the printed chapter title, and a book whose outline has no section
   bookmarks at all gains sections from numbered headings. Existing PDFs pick
   these up only after `mnemo reindex`.
+- **5.7.0** extracts figures from every EPUB; see [Figures](#figures). Books
+  gain figure chunks at their next `mnemo reindex`. On illustrated books saved
+  outlines go stale, and so do reading positions whose last chunk changed.
 
 ## CLI
 
@@ -327,7 +330,7 @@ registered, install the plugin in Claude Code:
 /plugin install mnemo@mnemo
 ```
 
-It adds three skills, one per kind of book:
+It adds three skills, one per kind of book, and a fourth for figures:
 
 - **`summarize-fiction`** — chapter-by-chapter summaries, a cast list and a
   recap, never past the point you say you've reached.
@@ -335,6 +338,8 @@ It adds three skills, one per kind of book:
   the earlier ones.
 - **`map-reference`** — a skimmed map of what's where in a spec or manual,
   extended as you visit sections.
+- **`transcribe-figures`** — reads the images in an EPUB (music examples,
+  diagrams, photos) and saves what they show; see [Figures](#figures).
 
 For example, tell Claude "I just finished chapter 9 of *The Left Hand of
 Darkness*, catch me up before book club". The skill summarizes chapters 1–9
@@ -346,6 +351,39 @@ changed is flagged as possibly stale, not deleted) and are included in
 `mnemo backup`. Read them without Claude with `mnemo summary show` and
 `mnemo reading`.
 
+## Figures
+
+EPUB images are figures. Each gets its own chunk in reading order, shown as
+`Figure 7-2 [figure, not yet transcribed]` until it is read. Its chunk also ends
+with the book's sentences that cite it and the sentence that follows it
+(`In the text: ...`), so search finds it by what the prose says about it. Three
+MCP tools work with them:
+
+- `list_figures` lists a book's figures by kind and status (`untranscribed`,
+  `transcribed`, `stale`).
+- `get_figure` shows one figure: the image, then each row of music enlarged
+  (none for a figure without staves).
+- `save_figure_transcription` saves what was read: notes and chords for music
+  notation, a description for a diagram or photo. Search finds the saved text
+  (a note name, a chord symbol), and it keeps across `mnemo reindex`.
+
+The `transcribe-figures` skill drives them, for example "transcribe the figures
+in chapter 7 of *The Jazz Piano Book*". It asks for the scope first, then saves
+each figure as it goes.
+
+Every EPUB gains figure chunks at its next ingest or `mnemo reindex`; nothing
+runs at upgrade. On an illustrated book the figure markers leave the prose
+chunks, so chunk boundaries and sequence numbers shift from the first figure on.
+Saved outlines and overviews on such books go stale, as do reading positions
+whose last chunk changed. The reindex report lists the stale summaries, and with
+`--verbose` or `--json` each book's figure count. Reindex a book with a saved
+outline only when you want its figures.
+
+Images are cached at `~/.mnemo/figures/<book_id>/` (next to the database), about
+the size of the book's images. `mnemo backup` leaves the cache out; after a
+restore, `mnemo reindex --book <id>` rebuilds it. Transcriptions live in the
+database, so they are backed up.
+
 ## Data
 
 Created on first run, not currently configurable:
@@ -354,6 +392,7 @@ Created on first run, not currently configurable:
 | --- | --- |
 | `~/.mnemo/mnemo.db` | SQLite: books, chunks, FTS5 index, summaries, reading positions |
 | `~/.mnemo/chroma` | ChromaDB vectors |
+| `~/.mnemo/figures` | Cached EPUB images, one folder per book |
 
 Source book files are read in place and never copied or modified; `mnemo remove`
 leaves them alone. Because the library stores absolute paths, `mnemo reindex`
