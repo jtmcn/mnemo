@@ -170,14 +170,14 @@ class TestSchemaVersion:
         conn.close()
 
     def test_fresh_db_at_latest_version(self, db_path: Path):
-        """Fresh database should be stamped at version 13 after init_db."""
+        """Fresh database should be stamped at version 14 after init_db."""
         import sqlite3
 
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         row = conn.execute("SELECT version FROM schema_version").fetchone()
         assert row is not None
-        assert row[0] == 13
+        assert row[0] == 14
         conn.close()
 
     def test_versioned_db_idempotent(self, db_path: Path):
@@ -188,7 +188,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 13
+        assert version == 14
         count = conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
         assert count == 1
         conn.close()
@@ -226,7 +226,7 @@ class TestSchemaVersion:
         init_db(db_path)
         conn = sqlite3.connect(db_path)
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 13
+        assert version == 14
         conn.close()
 
     def test_partial_legacy_db_migrated(self, db_path: Path):
@@ -281,7 +281,7 @@ class TestSchemaVersion:
         assert "description" in columns
         assert "collection" in columns
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 13
+        assert version == 14
         conn.close()
 
     def test_migration_005_copies_epub_path_to_file_path(self, db_path: Path):
@@ -346,7 +346,7 @@ class TestSchemaVersion:
         row = conn.execute("SELECT file_path FROM books WHERE id = 'abc123'").fetchone()
         assert row[0] == "/path/to/book.epub"
         version = conn.execute("SELECT version FROM schema_version").fetchone()[0]
-        assert version == 13
+        assert version == 14
         conn.close()
 
 
@@ -454,7 +454,7 @@ class TestMigration008ChunkLeadIn:
 
         conn = sqlite3.connect(db_path)
         assert conn.execute("SELECT lead_in FROM chunks").fetchall() == [(0,)]
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
         conn.close()
 
     def test_lead_in_round_trips(
@@ -1546,13 +1546,13 @@ def _summary_schema(db: Path) -> dict[str, object]:
 
 class TestSummarySchema:
     def test_fresh_db_has_summary_tables(self, tmp_path: Path) -> None:
-        """A fresh DB has the summary tables and indexes at schema version 13."""
+        """A fresh DB has the summary tables and indexes at schema version 14."""
         db = tmp_path / "fresh.db"
         init_db(db)
         assert set(_summary_schema(db)) == set(SUMMARY_TABLES + SUMMARY_INDEXES)
         conn = get_connection(db)
         try:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
         finally:
             conn.close()
 
@@ -1603,7 +1603,7 @@ class TestSummarySchema:
 
         conn = get_connection(db)
         try:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
             books, chunks = BookRepository(conn), ChunkRepository(conn)
             books.add(Book(id="abc123", title="T", file_hash="f" * 64))
             chunks.add_many(
@@ -1658,7 +1658,7 @@ class TestSummarySchema:
         assert _summary_schema(db) == _summary_schema(fresh)
         conn = get_connection(db)
         try:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 13
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
             p = SummaryRepository(conn).latest_position("abc123", "fiction")
             assert p is not None and p.through_fingerprint == ""
         finally:

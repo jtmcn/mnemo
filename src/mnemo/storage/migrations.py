@@ -158,6 +158,13 @@ def _migration_013_add_figure_caption(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE figures ADD COLUMN context TEXT NOT NULL DEFAULT ''")
 
 
+def _migration_014_add_figure_context(conn: sqlite3.Connection) -> None:
+    """Add context to a library stamped 13 by a build whose 013 lacked it."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(figures)")}
+    if cols and "context" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN context TEXT NOT NULL DEFAULT ''")
+
+
 # Ordered list of (version_number, migration_function)
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_001_add_epub_path),
@@ -173,9 +180,10 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (11, _migration_011_add_position_fingerprint),
     (12, _migration_012_add_figures),
     (13, _migration_013_add_figure_caption),
+    (14, _migration_014_add_figure_context),
 ]
 
-LATEST_VERSION: int = MIGRATIONS[-1][0]  # 13
+LATEST_VERSION: int = MIGRATIONS[-1][0]  # 14
 
 # --- Version helpers ---
 

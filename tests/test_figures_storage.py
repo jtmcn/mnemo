@@ -144,7 +144,7 @@ def test_init_db_adds_caption_to_a_v12_library(tmp_path: Path):
     init_db(db)
     with sqlite3.connect(db) as c:
         assert c.execute("SELECT caption, context FROM figures").fetchall() == [("", "")]
-        assert c.execute("SELECT version FROM schema_version").fetchone() == (13,)
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (14,)
 
 
 def test_context_round_trips(conn):
@@ -152,3 +152,17 @@ def test_context_round_trips(conn):
     repo.add_many([make_figure(href="g/c.png", context="Figure 1-1 shows it.")])
     [f] = repo.list_by_book("abc123")
     assert f.context == "Figure 1-1 shows it."
+
+
+def test_init_db_adds_context_to_a_v13_library_without_it(tmp_path: Path):
+    # Early 5.7.0 development builds stamped 13 before migration 013 added context.
+    db = tmp_path / "m.db"
+    init_db(db)
+    with sqlite3.connect(db) as c:
+        c.execute("ALTER TABLE figures DROP COLUMN context")
+        c.execute("UPDATE schema_version SET version = 13")
+    init_db(db)
+    with sqlite3.connect(db) as c:
+        cols = {row[1] for row in c.execute("PRAGMA table_info(figures)")}
+        assert "context" in cols
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (14,)
