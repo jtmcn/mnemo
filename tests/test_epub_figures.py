@@ -168,7 +168,7 @@ def test_a_marker_labels_every_image_in_its_run(tmp_path: Path) -> None:
         tmp_path,
         '<p class="figure">Figure 23-20</p><p class="image"><img src="graphics/a.png"/></p>'
         '<p class="image"><img src="graphics/b.png"/></p>'
-        '<p class="caption">Credit</p>'
+        '<p class="caption">Copyright 1959 Fantasy Records</p>'
         '<p class="image"><img src="graphics/c.png"/></p>',
         images={
             "graphics/a.png": png(200, 120),
@@ -543,3 +543,77 @@ def test_caption_cell_in_the_images_table_row_labels_it(tmp_path: Path) -> None:
         images={"graphics/a.png": png(200, 120)},
     )
     assert [b.figure.label for b in figures(blocks) if b.figure] == ["Shells"]
+
+
+def labelled(blocks: list[ContentBlock]) -> list[tuple[str, str, str]]:
+    return [(b.figure.href, b.figure.label, b.figure.caption) for b in figures(blocks) if b.figure]
+
+
+def test_later_image_with_a_descriptive_caption_is_its_own_figure(tmp_path: Path) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure"><a id="ch07fig14"/><strong>Figure 7-14</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="image"><a id="page_47"/><img src="graphics/b.png"/></p>'
+        '<p class="caption"><em>Bill Evans and Tony Bennett</em></p>'
+        '<p class="creditline1">Photo © by Phil Bray</p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert labelled(blocks) == [
+        ("graphics/a.png", "Figure 7-14", ""),
+        ("graphics/b.png", "Bill Evans and Tony Bennett", ""),
+    ]
+
+
+def test_later_image_with_a_credit_caption_keeps_the_marker(tmp_path: Path) -> None:
+    credit = "Copyright 1931 (renewed 1959) Metro-Goldwyn-Mayer, Inc. Used By Permission."
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure"><strong>Figure 3-7</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="image"><img src="graphics/b.png"/></p>'
+        f'<p class="caption">{credit}</p>',
+        images={"graphics/a.png": png(200, 120), "graphics/b.png": png(200, 120)},
+    )
+    assert labelled(blocks) == [
+        ("graphics/a.png", "Figure 3-7", ""),
+        ("graphics/b.png", "Figure 3-7", credit),
+    ]
+
+
+@pytest.mark.parametrize(
+    "credit",
+    [
+        "© 1959 Fantasy Records",
+        "(c) 1959 Fantasy Records",
+        "Courtesy of the estate",
+        "Photo by Phil Bray",
+        "Used by permission of the publisher",
+        "Some Music Co. All Rights Reserved.",
+        "Reprinted. Used By Permission.",
+    ],
+)
+def test_three_image_run_ending_in_a_credit_keeps_the_marker(tmp_path: Path, credit: str) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure"><strong>Figure 3-8</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="image"><img src="graphics/b.png"/></p>'
+        '<p class="image"><img src="graphics/c.png"/></p>'
+        f'<p class="caption">{credit}</p>',
+        images={n: png(200, 120) for n in ("graphics/a.png", "graphics/b.png", "graphics/c.png")},
+    )
+    assert [label for _, label, _ in labelled(blocks)] == ["Figure 3-8"] * 3
+
+
+def test_first_image_of_a_run_keeps_the_marker_over_a_descriptive_caption(
+    tmp_path: Path,
+) -> None:
+    blocks = blocks_of(
+        tmp_path,
+        '<p class="figure"><strong>Figure 7-14</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        '<p class="caption">Bill Evans</p>',
+        images={"graphics/a.png": png(200, 120)},
+    )
+    assert labelled(blocks) == [("graphics/a.png", "Figure 7-14", "Bill Evans")]

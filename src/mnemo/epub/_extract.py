@@ -454,6 +454,23 @@ def _marker_candidates(holder: Tag, used_captions: set[int]) -> Iterator[Tag]:
             return
 
 
+_CREDIT_RE = re.compile(
+    r"^(copyright|©|\(c\)|courtesy|photo\b|used by permission)|all rights reserved"
+    r"|used by permission",
+    re.IGNORECASE,
+)
+
+
+def _image_between(marker: Tag, holder: Tag) -> bool:
+    """Whether an image sits between marker and holder, so holder isn't the run's first."""
+    for sibling in holder.previous_siblings:
+        if sibling is marker:
+            return False
+        if isinstance(sibling, Tag) and (sibling.name == "img" or sibling.find("img")):
+            return True
+    return False
+
+
 def _cell_labels(img: Tag) -> tuple[str, str]:
     """(label, caption) from img's table cell, else from its row's imageless cells."""
     cell = img.find_parent(["td", "th"])
@@ -539,7 +556,7 @@ def _extract_blocks_from_element(
             blocks[:] = [b for b in blocks if b is not block]
 
     def sibling_labels(holder: Tag) -> tuple[str, str] | None:
-        label, caption = "", ""
+        label, caption, later = "", "", False
         for sibling in _marker_candidates(holder, used_captions):
             above = _caption(sibling)
             if above:
@@ -549,6 +566,7 @@ def _extract_blocks_from_element(
             found = _marker(sibling)
             if found:
                 label, caption, whole = found
+                later = _image_between(sibling, holder)
                 if whole:
                     unbuffer(sibling)
                 break
@@ -558,6 +576,9 @@ def _extract_blocks_from_element(
             below = _caption_below(following)
         if below:
             used_captions.add(id(following[0]))
+        # A later image of the run with its own descriptive caption is a figure of its own.
+        if later and below and not _MARKER_RE.match(below) and not _CREDIT_RE.search(below):
+            return below, ""
         if label:
             return label, " ".join(filter(None, (caption, below)))
         return _caption_parts(below) if below else None
