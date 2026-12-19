@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from mnemo.mcp.tools_figures import (
     _list_figures_impl,
     _save_figure_transcription_impl,
 )
-from tests.test_figure_service import NOTES, Lib, build, first_figure
+from tests.test_figure_service import GRIDS, NOTES, Lib, build, first_figure
 from tests.test_figures_ingest import TWO_FIGURES, TWO_IMAGES, png
 
 
@@ -220,3 +221,51 @@ def test_get_figure_header_leaves_out_the_citing_sentences(tmp_path: Path) -> No
     assert (
         "In the text: Figure 3-1 holds a quartal voicing." in lib.chunks()[fig.sequences[0]].content
     )
+
+
+def _header(lib: Lib, figure_id: str) -> str:
+    conn = lib.conn()
+    try:
+        parts = _get_figure_impl(lib.book.id, figure_id, conn=conn, db_path=lib.path)
+    finally:
+        conn.close()
+    assert isinstance(parts[0], str)
+    return parts[0]
+
+
+def _saved_json(header: str) -> object:
+    lines = header.splitlines()
+    return json.loads(lines[lines.index("Saved data (JSON):") + 1])
+
+
+def test_get_figure_header_has_json_for_drum_grid(db: Lib) -> None:
+    fig = first_figure(db)
+    _save(db, fig.id, kind="drum_grid", description="", transcription=GRIDS)
+    saved = first_figure(db)
+    assert _saved_json(_header(db, fig.id)) == saved.transcription
+
+
+def test_get_figure_header_has_json_for_notation(db: Lib) -> None:
+    fig = first_figure(db)
+    _save(db, fig.id)
+    assert _saved_json(_header(db, fig.id)) == first_figure(db).transcription
+
+
+def test_get_figure_header_no_json_for_diagram(db: Lib) -> None:
+    fig = first_figure(db)
+    _save(db, fig.id, kind="diagram", transcription=None, confidence="high")
+    header = _header(db, fig.id)
+    assert "Saved transcription:" in header and "Saved data (JSON):" not in header
+
+
+def test_list_figures_filters_drum_grid(db: Lib) -> None:
+    fig = first_figure(db)
+    _save(db, fig.id, kind="drum_grid", description="", transcription=GRIDS)
+    conn = db.conn()
+    try:
+        out = _list_figures_impl(db.book.id, kind="drum_grid", conn=conn)
+        everything = _list_figures_impl(db.book.id, conn=conn)
+    finally:
+        conn.close()
+    assert fig.id in out and "Figure 3-2" not in out
+    assert "1 drum_grid" in everything

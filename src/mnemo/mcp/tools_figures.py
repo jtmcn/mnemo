@@ -3,6 +3,7 @@
 Registers: list_figures, get_figure, save_figure_transcription
 """
 
+import json
 import logging
 import sqlite3
 from collections import Counter
@@ -77,6 +78,8 @@ def _header(f: Figure, rows: int) -> str:
         lines.append(f"Caption: {f.caption}")
     if f.rendered:
         lines += ["", "Saved transcription:", f.rendered]
+        if f.transcription is not None:
+            lines += ["", "Saved data (JSON):", json.dumps(f.transcription, ensure_ascii=False)]
     if rows:
         lines += ["", f"Images follow: the whole figure, then {rows} enlarged row(s)."]
     else:
@@ -170,7 +173,7 @@ def list_figures(
 
     Args:
         book_id: 6-character book identifier (from list_available_books)
-        kind: Only "unknown", "notation", "diagram", "photo" or "other" figures
+        kind: Only "unknown", "notation", "drum_grid", "diagram", "photo" or "other" figures
         status: Only "untranscribed", "transcribed" or "stale" figures
         section: Case-insensitive substring of a heading in the figure's section path
     """
@@ -192,8 +195,9 @@ def get_figure(book_id: str, figure: str) -> list[str | Image]:
     against the image. Enlarged rows make small notation legible.
 
     Returns a markdown header (id, label, section, kind, status, caption, any
-    saved transcription) followed by the images, or one string that is an error
-    message starting with "Error:". A figure without staves has no row images.
+    saved transcription, and its JSON for notation and drum grids) followed by
+    the images, or one string that is an error message starting with "Error:".
+    A figure without staves has no row images.
 
     Args:
         book_id: 6-character book identifier (from list_available_books)
@@ -233,12 +237,16 @@ def save_figure_transcription(
     Args:
         book_id: 6-character book identifier (from list_available_books)
         figure_id: Figure id (from list_figures)
-        kind: "notation", "diagram", "photo" or "other"
+        kind: "notation", "drum_grid", "diagram", "photo" or "other"
         description: What the figure shows, in prose; required unless kind is "notation"
-        confidence: "high", "medium" or "low"; required unless kind is "notation",
-            where it defaults to the lowest confidence among the events
+            or "drum_grid"
+        confidence: "high", "medium" or "low"; required unless kind is "notation" or
+            "drum_grid", where it defaults to the lowest confidence among events or grids
         transcription: For notation, an object with "staves" and "events" (each event
-            has bar, symbol, chord_notes and confidence; note names like "C4", middle C = C4)
+            has bar, symbol, chord_notes and confidence; note names like "C4", middle C = C4).
+            For drum_grid, {"grids": [...]}, each grid with name, optional style,
+            time_signature ("4/4"), steps (1-64), rows of {instrument, hits: [step, ...]},
+            confidence and optional unsure (cells like "BD 9")
         transcribed_by: Name of the model or person transcribing
         prompt_version: Version of the transcription instructions followed
     """
