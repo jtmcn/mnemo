@@ -55,7 +55,7 @@ A blind test on three pages (Bossa 4–6, Pop 1–3, Ska Break 1–3) read all 1
 
 - `grids`: at least one, in page order.
 - `name`: as printed. `style`: optional, as printed on the page or its section.
-- `time_signature`: `^\d+/\d+$`. `steps`: 1–64.
+- `time_signature`: optional, `^\d+/\d+$`, given only when printed. `steps`: 1–64.
 - `rows`: at least one; `instrument` is the printed row label, non-empty, unique within the grid; `hits` are step numbers in 1..`steps`, stored sorted and de-duplicated. Rows with no hits are left out.
 - `confidence` per grid; `unsure` lists doubtful cells as `"BD 9"`. The figure's confidence is the lowest grid's unless the caller passes one.
 

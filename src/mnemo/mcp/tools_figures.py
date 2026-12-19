@@ -245,7 +245,7 @@ def save_figure_transcription(
         transcription: For notation, an object with "staves" and "events" (each event
             has bar, symbol, chord_notes and confidence; note names like "C4", middle C = C4).
             For drum_grid, {"grids": [...]}, each grid with name, optional style,
-            time_signature ("4/4"), steps (1-64), rows of {instrument, hits: [step, ...]},
+            optional time_signature ("4/4"), steps (1-64), rows of {instrument, hits: [step, ...]},
             confidence and optional unsure (cells like "BD 9")
         transcribed_by: Name of the model or person transcribing
         prompt_version: Version of the transcription instructions followed

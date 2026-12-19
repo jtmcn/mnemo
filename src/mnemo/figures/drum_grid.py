@@ -35,7 +35,8 @@ class DrumGrid(BaseModel):
 
     name: str
     style: str | None = None
-    time_signature: str = Field(pattern=r"^\d+/\d+$")
+    # Optional: many grids print none, and a reader must not invent one.
+    time_signature: str | None = Field(default=None, pattern=r"^\d+/\d+$")
     steps: int = Field(ge=1, le=64)
     rows: list[GridRow] = Field(min_length=1)
     confidence: Confidence

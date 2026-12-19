@@ -194,3 +194,9 @@ def test_render_drum_grid_details():
 )
 def test_content_type_for(kind, expected):
     assert content_type_for(kind) == expected
+
+
+def test_render_drum_grid_without_time_signature():
+    g = {k: v for k, v in GRID.items() if k != "time_signature"}
+    text = render_text("Image 5", "drum_grid", "", _grids(g), "high")
+    assert text.splitlines()[1] == "Bossa: 4 (Bossa Nova, 16 steps)"

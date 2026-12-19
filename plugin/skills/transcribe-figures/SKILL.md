@@ -9,7 +9,8 @@ description: Use when the user wants the figures in an EPUB in their mnemo libra
 
 Reads the images in an EPUB and saves what they show, so search and
 `get_book_chunks` can return it as text. Music notation becomes structured notes
-and chords; diagrams and photos become a short description. Each figure is saved
+and chords; drum-machine grids become instruments by step; diagrams and photos
+become a short description. Each figure is saved
 as it is done, so an interrupted run keeps its work.
 
 Write only what the image shows. Never fill in notes from the surrounding text
@@ -37,8 +38,8 @@ left alone unless the user asks.
 
 For each figure in scope, call `get_figure(book_id, figure)`. It returns a header
 (id, label, section, kind, status), the whole image, then each staff row
-enlarged; a figure without staves has no rows. Classify the figure as `notation`, `drum_grid` (a step-sequencer grid of
-instruments by step), `diagram`, `photo` or `other`.
+enlarged; a figure without staves has no rows. Classify the figure as `notation`, `drum_grid`
+(a step-sequencer grid of instruments by step), `diagram`, `photo` or `other`.
 
 For notation, read the notes from the enlarged rows, not the original. The
 original is for layout: which rows belong together, and any printed labels.
@@ -117,6 +118,7 @@ Save a page of step grids as `drum_grid`, one grid per pattern, in page order.
 - Use the enlarged strips when they cover the grid; otherwise read the whole
   page and grade confidence accordingly.
 - Leave out rows with no hits. Steps count from 1.
+- Give `time_signature` only when the page prints one; otherwise leave it out.
 
 ```json
 {"grids": [

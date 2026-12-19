@@ -102,3 +102,8 @@ def test_lowest_grid_confidence() -> None:
 def test_unknown_keys_rejected(body: dict[str, Any]) -> None:
     with pytest.raises(ValidationError, match="Extra inputs"):
         DrumGridTranscription.model_validate(body)
+
+
+def test_time_signature_optional() -> None:
+    body = {k: v for k, v in grid().items() if k != "time_signature"}
+    assert parse(body).grids[0].time_signature is None
