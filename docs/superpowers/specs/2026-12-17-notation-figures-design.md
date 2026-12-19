@@ -73,7 +73,7 @@ Figure extraction runs on every EPUB, with no per-book switch: every book's figu
   - Both the in-place update and the reindex carry-over depend on a figure owning exactly one chunk.
   - They link prev/next as usual.
 - **Placeholder text:** `Figure 7-2 [figure, not yet transcribed]`, plus the caption text when there is one. Placeholders are embedded like any chunk.
-- **Citing sentences.** For a "Figure N" (or "Fig. N") label, ingest collects the book's TEXT sentences that cite it (`fig`, `fig.` or `figure` then the number, not followed by a digit or `-digit`), de-duplicated and capped at 600 characters on a sentence boundary. They are stored in `figures.context` and end the figure's chunk as `In the text: <sentences>`, placeholder or transcribed; `rendered` and the `get_figure` header never carry them. They are refreshed on every reindex. (A semantic-search experiment found 8/8 queries in the top five with them, 6/8 without.)
+- **Context: the sentences that cite it and the sentence that follows it.** For a "Figure N" (or "Fig. N") label, ingest collects the book's TEXT sentences that cite it (`fig`, `fig.` or `figure` then the number, not followed by a digit or `-digit`). For every figure it then adds the first sentence of the first TEXT block after the figure: within the next two blocks, in the same section, and none if another figure comes first. The images of one figure share the sentence after the last of them; a repeated image takes its first occurrence's context. Citing sentences come first; the whole is de-duplicated and capped at 600 characters on a sentence boundary. It is stored in `figures.context` and ends the figure's chunk as `In the text: <sentences>`, placeholder or transcribed; `rendered` and the `get_figure` header never carry it. It is refreshed on every reindex. (A semantic-search experiment found 6/8 queries in the top five without it, 7/8 with citing sentences, 8/8 with the following sentence too.)
 - **Image cache.** Ingest writes each image to `~/.mnemo/figures/<book_id>/<sha256>.<ext>`.
   - The book's `file_path` points into iCloud and can move or be evicted, so `get_figure` must not depend on it.
   - Removing a book (`remove_book`) deletes its directory.
@@ -92,7 +92,7 @@ Figure extraction runs on every EPUB, with no per-book switch: every book's figu
 | `kind` | `unknown`, `notation`, `diagram`, `photo` or `other` |
 | `transcription` | JSON, nullable; notation only, schema below |
 | `rendered` | the searchable text written into the chunk, before its `In the text:` line |
-| `caption`, `context` | the printed caption; the sentences that cite the figure (migration 013) |
+| `caption`, `context` | the printed caption; the sentences that cite the figure and the one after it (migration 013) |
 | `confidence` | `high`, `medium` or `low`: the lowest of the events, or the agent's call for diagrams and photos |
 | `transcribed_by`, `prompt_version`, `transcribed_at` | supplied by the agent and the skill |
 | `stale` | 1 when a reindex finds a different image at the same `href` |
@@ -198,7 +198,7 @@ Labels: 7th comes down a 1/2 step; little finger: 3rd, 7th, 3rd
 - One line per event, and melody notes after the chord as `melody A5 G5`.
 - Low-confidence events end with `(uncertain: <unreadable text>)`.
 - A diagram or photo renders as `Figure 3-3 [diagram] Cycle of fifths: C F Bb Eb Ab Db Gb B E A D G.` or `Image 1 [photo] Bill Evans and Tony Bennett at the piano.`
-- The chunk adds a last line, `In the text: <the book's sentences that cite the figure>`, when there are any. `rendered` stops before it.
+- The chunk adds a last line, `In the text: <the book's sentences that cite the figure and the one after it>`, when there are any. `rendered` stops before it.
 
 ### Plugin skill: `mnemo:transcribe-figures`
 

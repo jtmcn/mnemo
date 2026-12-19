@@ -414,7 +414,10 @@ def test_caption_kept_in_saved_text_and_searchable(tmp_path: Path) -> None:
     assert fig.caption == "Shell voicings in C"
     save_notes(lib, fig.id, kind="diagram", description="Four chords.", confidence="high")
     chunk = lib.chunks()[fig.sequences[0]]
-    assert chunk.content == "Figure 3-1 [diagram] Four chords. Shell voicings in C"
+    assert (
+        chunk.content
+        == "Figure 3-1 [diagram] Four chords. Shell voicings in C\nIn the text: After."
+    )
     conn = lib.conn()
     try:
         hits = ChunkRepository(conn).search_fts("voicings", book_id=lib.book.id)

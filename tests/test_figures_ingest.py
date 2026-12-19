@@ -385,7 +385,7 @@ def test_caption_survives_save_and_reindex(tmp_path: Path) -> None:
     [after] = figures_of(book.id, db)
     assert after.caption == "Shell voicings in C"
     chunk = chunk_at(book.id, after.sequences[0], db)
-    assert chunk.content == "Figure 3-1 [photo] A piano. Shell voicings in C"
+    assert chunk.content == "Figure 3-1 [photo] A piano. Shell voicings in C\nIn the text: After."
 
 
 def test_save_during_reindex_is_not_lost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

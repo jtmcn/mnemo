@@ -50,18 +50,15 @@ def apply_saved(
 ) -> list[ContentBlock]:
     """Blocks with each still-valid saved transcription in place of its placeholder.
 
-    Every figure's text gets the current citing sentences appended.
+    Every figure's text gets its current context (keyed by href) appended.
     """
     out: list[ContentBlock] = []
-    # A row takes its first block's label, so a saved reading cites that label in every chunk.
-    first_label: dict[str, str] = {}
     for block in blocks:
         if block.figure is None:
             out.append(block)
             continue
-        first = first_label.setdefault(block.figure.href, block.figure.label)
         row = kept.get(block.figure.href)
-        content, kind, label = block.content, block.content_type, block.figure.label
+        content, kind = block.content, block.content_type
         if (
             block.content_type == ContentType.FIGURE
             and row is not None
@@ -71,8 +68,8 @@ def apply_saved(
             and row.image_hash == image_hash(block.figure.data)
         ):
             kind = ContentType.NOTATION if row.kind == "notation" else ContentType.FIGURE
-            content, label = row.rendered, first
-        context = contexts.get(label, "")
+            content = row.rendered
+        context = contexts.get(block.figure.href, "")
         out.append(replace(block, content=chunk_text(content, context), content_type=kind))
     return out
 
@@ -107,7 +104,7 @@ def build_figures(
             media_type=image.media_type,
             label=image.label,
             caption=image.caption,
-            context=contexts.get(image.label, ""),
+            context=contexts.get(image.href, ""),
             section_path=block.section_path,
             sequences=[chunk.sequence],
         )
