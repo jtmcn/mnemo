@@ -15,7 +15,7 @@ as it is done, so an interrupted run keeps its work.
 Write only what the image shows. Never fill in notes from the surrounding text
 or from what you know of the piece.
 
-Pass `prompt_version: transcribe-figures/1`, and `transcribed_by`: your model name.
+Pass `prompt_version: transcribe-figures/2`, and `transcribed_by`: your model name.
 
 ## Steps
 
@@ -37,7 +37,8 @@ left alone unless the user asks.
 
 For each figure in scope, call `get_figure(book_id, figure)`. It returns a header
 (id, label, section, kind, status), the whole image, then each staff row
-enlarged; a figure without staves has no rows. Classify the figure as `notation`, `diagram`, `photo` or `other`.
+enlarged; a figure without staves has no rows. Classify the figure as `notation`, `drum_grid` (a step-sequencer grid of
+instruments by step), `diagram`, `photo` or `other`.
 
 For notation, read the notes from the enlarged rows, not the original. The
 original is for layout: which rows belong together, and any printed labels.
@@ -51,6 +52,8 @@ not the label.
 - **Notation:** `kind` `"notation"`, a `description` that is the key name (e.g.
   `"C major"`), and `transcription` (schema below). `confidence` defaults to the
   lowest among the events.
+- **Drum grid:** `kind` `"drum_grid"`, `description` empty, and `transcription`
+  (see Drum grids). `confidence` defaults to the lowest among the grids.
 - **Diagram, photo or other:** `kind`, a prose `description` of what is shown,
   and `confidence`. No `transcription`.
 
@@ -100,6 +103,28 @@ chord or melodic moment, in reading order.
      "unreadable": "second chord's top note is smudged"}
   ]
 }
+```
+
+## Drum grids
+
+Save a page of step grids as `drum_grid`, one grid per pattern, in page order.
+
+- Identify rows by position and the printed arrows; small stencil labels blur
+  (`SD` and `BD` both read as "8D"). Write the label as printed.
+- Count long runs cell by cell against the step numbers.
+- Cross-check each grid against its drum staff when there is one; put cells
+  where they disagree, or you are unsure, in `unsure` as `"BD 9"`.
+- Use the enlarged strips when they cover the grid; otherwise read the whole
+  page and grade confidence accordingly.
+- Leave out rows with no hits. Steps count from 1.
+
+```json
+{"grids": [
+  {"name": "Bossa: 4", "style": "Bossa Nova", "time_signature": "4/4", "steps": 16,
+   "rows": [{"instrument": "CY", "hits": [1, 3, 5, 7, 9, 11, 13, 15]},
+            {"instrument": "BD", "hits": [1, 7, 9, 15]}],
+   "confidence": "high", "unsure": []}
+]}
 ```
 
 ## Common mistakes

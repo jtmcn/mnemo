@@ -367,6 +367,10 @@ MCP tools work with them:
   notation, a description for a diagram or photo. Search finds the saved text
   (a note name, a chord symbol), and it keeps across `mnemo reindex`.
 
+Drum-machine pages save as `drum_grid`: one grid per pattern, each instrument
+with the steps it hits. They are searchable as notation (`BD: 1 7 9 15`), and
+`get_figure` returns their saved JSON, so a program can load the patterns.
+
 The `transcribe-figures` skill drives them, for example "transcribe the figures
 in chapter 7 of *The Jazz Piano Book*". It asks for the scope first, then saves
 each figure as it goes.
