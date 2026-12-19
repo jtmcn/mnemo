@@ -18,7 +18,7 @@ from pydantic_core import ErrorDetails
 from mnemo.chunking import count_tokens
 from mnemo.figures.cache import image_path
 from mnemo.figures.rows import figure_rows, fit
-from mnemo.figures.text import render_text
+from mnemo.figures.text import chunk_text, render_text
 from mnemo.figures.transcription import Transcription, lowest_confidence
 from mnemo.ingest import vector_metadata
 from mnemo.models import (
@@ -154,6 +154,8 @@ def save_transcription(
     parsed, conf = _validated(kind, description, transcription, confidence)
     rendered = render_text(fig.label, kind, description.strip(), parsed, conf, fig.caption)
     content_type = ContentType.NOTATION if kind == "notation" else ContentType.FIGURE
+    # rendered is what get_figure shows; only the chunk carries the citing sentences.
+    content = chunk_text(rendered, fig.context)
 
     try:
         FigureRepository(conn).save_transcription(
@@ -172,7 +174,7 @@ def save_transcription(
             "UPDATE chunks SET content = ?, content_type = ?, token_count = ? "
             "WHERE book_id = ? AND sequence = ?",
             [
-                (rendered, content_type.value, count_tokens(rendered), book_id, seq)
+                (content, content_type.value, count_tokens(content), book_id, seq)
                 for seq in fig.sequences
             ],
         )
@@ -185,7 +187,7 @@ def save_transcription(
     saved = f"Saved {fig.label} as {kind} (confidence {conf}) to {n} chunk{'s' * (n != 1)}"
     if not embed:
         return f"{saved}; vector not updated (embedding not requested)."
-    return f"{saved}; {_replace_vectors(conn, fig, rendered, chroma_path)}."
+    return f"{saved}; {_replace_vectors(conn, fig, content, chroma_path)}."
 
 
 def _replace_vectors(

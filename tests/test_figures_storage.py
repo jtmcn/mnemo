@@ -53,6 +53,7 @@ def test_figures_round_trip_and_cascade(conn):
     [f] = repo.list_by_book("abc123")
     assert f.sequences == [4, 9] and f.kind == "unknown" and not f.stale
     assert f.section_path == ["Ch 1"] and f.transcription is None
+    assert f.context == ""
     BookRepository(conn).delete("abc123")
     assert repo.list_by_book("abc123") == []
 
@@ -129,6 +130,7 @@ def test_init_db_adds_caption_to_a_v12_library(tmp_path: Path):
     init_db(db)
     with sqlite3.connect(db) as c:
         c.execute("ALTER TABLE figures DROP COLUMN caption")
+        c.execute("ALTER TABLE figures DROP COLUMN context")
         c.execute("UPDATE schema_version SET version = 12")
         c.execute(
             "INSERT INTO books (id, title, authors, file_hash, structure_source, added_at) "
@@ -141,5 +143,12 @@ def test_init_db_adds_caption_to_a_v12_library(tmp_path: Path):
         )
     init_db(db)
     with sqlite3.connect(db) as c:
-        assert c.execute("SELECT caption FROM figures").fetchall() == [("",)]
+        assert c.execute("SELECT caption, context FROM figures").fetchall() == [("", "")]
         assert c.execute("SELECT version FROM schema_version").fetchone() == (13,)
+
+
+def test_context_round_trips(conn):
+    repo = FigureRepository(conn)
+    repo.add_many([make_figure(href="g/c.png", context="Figure 1-1 shows it.")])
+    [f] = repo.list_by_book("abc123")
+    assert f.context == "Figure 1-1 shows it."

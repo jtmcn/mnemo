@@ -13,7 +13,7 @@ from mnemo.models import Confidence, FigureKind
 _COLUMNS = (
     "id, book_id, href, image_hash, width, height, media_type, label, section_path, "
     "sequences, kind, transcription, rendered, confidence, transcribed_by, "
-    "prompt_version, transcribed_at, stale, caption"
+    "prompt_version, transcribed_at, stale, caption, context"
 )
 
 
@@ -37,12 +37,13 @@ class Figure(BaseModel):
     transcribed_at: str | None = None
     stale: bool = False
     caption: str = ""
+    context: str = ""
 
 
 def _from_row(row: sqlite3.Row | tuple[Any, ...]) -> Figure:
     (fid, book_id, href, image_hash, width, height, media_type, label, section_path) = row[:9]
     (sequences, kind, transcription, rendered, confidence) = row[9:14]
-    (by, prompt_version, at, stale, caption) = row[14:19]
+    (by, prompt_version, at, stale, caption, context) = row[14:20]
     return Figure(
         id=fid,
         book_id=book_id,
@@ -63,6 +64,7 @@ def _from_row(row: sqlite3.Row | tuple[Any, ...]) -> Figure:
         transcribed_at=at,
         stale=bool(stale),
         caption=caption,
+        context=context,
     )
 
 
@@ -72,7 +74,7 @@ class FigureRepository:
 
     def add_many(self, figures: list[Figure], *, commit: bool = True) -> None:
         self.conn.executemany(
-            f"INSERT INTO figures ({_COLUMNS}) VALUES ({', '.join('?' * 19)})",
+            f"INSERT INTO figures ({_COLUMNS}) VALUES ({', '.join('?' * 20)})",
             [
                 (
                     f.id,
@@ -94,6 +96,7 @@ class FigureRepository:
                     f.transcribed_at,
                     int(f.stale),
                     f.caption,
+                    f.context,
                 )
                 for f in figures
             ],

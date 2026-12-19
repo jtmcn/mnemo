@@ -150,10 +150,12 @@ CREATE INDEX IF NOT EXISTS idx_figures_book ON figures(book_id);
 
 
 def _migration_013_add_figure_caption(conn: sqlite3.Connection) -> None:
-    """Add caption to figures; a fresh schema already has it."""
+    """Add caption and context to figures; a fresh schema already has them."""
     cols = {row[1] for row in conn.execute("PRAGMA table_info(figures)")}
     if cols and "caption" not in cols:
         conn.execute("ALTER TABLE figures ADD COLUMN caption TEXT NOT NULL DEFAULT ''")
+    if cols and "context" not in cols:
+        conn.execute("ALTER TABLE figures ADD COLUMN context TEXT NOT NULL DEFAULT ''")
 
 
 # Ordered list of (version_number, migration_function)

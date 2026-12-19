@@ -130,7 +130,8 @@ def test_save_rewrites_chunk_in_place_and_keeps_sequences(db: Lib) -> None:
     saved = first_figure(db)
     assert status_of(saved) == "transcribed"
     assert saved.confidence == "medium"  # lowest of the events
-    assert saved.rendered == chunk.content
+    assert saved.rendered is not None
+    assert chunk.content == f"{saved.rendered}\nIn the text: Prose after Figure 3-1."
 
 
 def test_saved_notes_are_found_by_keyword_search(db: Lib) -> None:
@@ -239,6 +240,8 @@ def test_repeated_image_save_updates_both_chunks(tmp_path: Path) -> None:
     for seq in fig.sequences:
         assert chunks[seq].content_type == ContentType.NOTATION
         assert "D-7: F3 A3 C4 E4" in chunks[seq].content
+        # The row's label is Figure 3-1, as a reindex of this saved reading gives.
+        assert chunks[seq].content.endswith("\nIn the text: Prose after Figure 3-1.")
     assert "2 chunks" in line
 
 
@@ -287,7 +290,7 @@ def test_photo_save_writes_figure_chunk(db: Lib) -> None:
 
     chunk = db.chunks()[fig.sequences[0]]
     assert chunk.content_type == ContentType.FIGURE
-    assert chunk.content == "Figure 3-1 [photo] The trio"
+    assert chunk.content == "Figure 3-1 [photo] The trio\nIn the text: Prose after Figure 3-1."
     assert first_figure(db).transcription is None
 
 
@@ -438,3 +441,45 @@ def test_save_rejects_kind_unknown(db: Lib) -> None:
     with pytest.raises(FigureError, match="unknown"):
         save_notes(db, fig.id, kind="unknown", description="x", confidence="low")
     assert first_figure(db).transcribed_at is None
+
+
+CITED = (
+    '<p>Intro.</p><p class="figure"><strong>Figure 3-1</strong></p>'
+    '<p class="image"><img src="graphics/a.png"/></p>'
+    "<p>In Figure 3-1 the thumb plays the zygomorphic root.</p>"
+)
+
+
+class RecordingEmbedder:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed_one(self, text: str) -> list[float]:
+        self.texts.append(text)
+        return [1.0, 0.0]
+
+
+def test_saved_chunk_ends_with_context_and_rendered_does_not(
+    tmp_path: Path, memory_vectors: MemoryVectors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = build(tmp_path, CITED, {"graphics/a.png": png(200, 120)})
+    fig = first_figure(lib)
+    chunk_id = lib.chunks()[fig.sequences[0]].id
+    memory_vectors.add([chunk_id], [[0.0, 1.0]], [{"book_id": lib.book.id}], ["old"])
+    embedder = RecordingEmbedder()
+    monkeypatch.setattr("mnemo.embeddings.Embedder", lambda: embedder)
+
+    save_notes(lib, fig.id, embed=True)
+
+    saved = first_figure(lib)
+    context = "In Figure 3-1 the thumb plays the zygomorphic root."
+    assert saved.rendered is not None and context not in saved.rendered
+    chunk = lib.chunks()[fig.sequences[0]]
+    assert chunk.content == f"{saved.rendered}\nIn the text: {context}"
+    assert embedder.texts == [chunk.content]
+    conn = lib.conn()
+    try:
+        hits = ChunkRepository(conn).search_fts("zygomorphic", book_id=lib.book.id)
+    finally:
+        conn.close()
+    assert chunk.id in [r.id for r in hits]

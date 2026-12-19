@@ -12,6 +12,11 @@ def placeholder_text(label: str, caption: str) -> str:
     return f"{text} {caption}" if caption else text
 
 
+def chunk_text(text: str, context: str) -> str:
+    """A figure's chunk: its own text, then the book's sentences that cite it."""
+    return f"{text}\nIn the text: {context}" if context else text
+
+
 def _event_line(event: FigureEvent) -> str:
     parts = [f"{event.symbol or f'bar {event.bar}'}:"]
     parts += event.chord_notes

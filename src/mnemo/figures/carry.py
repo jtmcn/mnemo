@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from mnemo.figures.cache import image_hash
+from mnemo.figures.text import chunk_text
 from mnemo.models import Chunk, ContentType
 from mnemo.parsing import ContentBlock
 from mnemo.storage.figures import Figure
@@ -44,14 +45,25 @@ def _rank(f: Figure, survivor_id: str) -> tuple[bool, bool, str, bool, str]:
     )
 
 
-def apply_saved(blocks: list[ContentBlock], kept: dict[str, Figure]) -> list[ContentBlock]:
-    """Blocks with each still-valid saved transcription in place of its placeholder."""
+def apply_saved(
+    blocks: list[ContentBlock], kept: dict[str, Figure], contexts: dict[str, str]
+) -> list[ContentBlock]:
+    """Blocks with each still-valid saved transcription in place of its placeholder.
+
+    Every figure's text gets the current citing sentences appended.
+    """
     out: list[ContentBlock] = []
+    # A row takes its first block's label, so a saved reading cites that label in every chunk.
+    first_label: dict[str, str] = {}
     for block in blocks:
-        row = kept.get(block.figure.href) if block.figure else None
+        if block.figure is None:
+            out.append(block)
+            continue
+        first = first_label.setdefault(block.figure.href, block.figure.label)
+        row = kept.get(block.figure.href)
+        content, kind, label = block.content, block.content_type, block.figure.label
         if (
-            block.figure is not None
-            and block.content_type == ContentType.FIGURE
+            block.content_type == ContentType.FIGURE
             and row is not None
             and row.rendered is not None
             and row.rendered.strip()
@@ -59,13 +71,18 @@ def apply_saved(blocks: list[ContentBlock], kept: dict[str, Figure]) -> list[Con
             and row.image_hash == image_hash(block.figure.data)
         ):
             kind = ContentType.NOTATION if row.kind == "notation" else ContentType.FIGURE
-            block = replace(block, content=row.rendered, content_type=kind)
-        out.append(block)
+            content, label = row.rendered, first
+        context = contexts.get(label, "")
+        out.append(replace(block, content=chunk_text(content, context), content_type=kind))
     return out
 
 
 def build_figures(
-    book_id: str, blocks: list[ContentBlock], chunks: list[Chunk], kept: dict[str, Figure]
+    book_id: str,
+    blocks: list[ContentBlock],
+    chunks: list[Chunk],
+    kept: dict[str, Figure],
+    contexts: dict[str, str],
 ) -> list[Figure]:
     """One row per href, owning every chunk that shows it; kept rows keep id and transcription."""
     # The chunker gives each non-blank figure block exactly one chunk, in order.
@@ -90,6 +107,7 @@ def build_figures(
             media_type=image.media_type,
             label=image.label,
             caption=image.caption,
+            context=contexts.get(image.label, ""),
             section_path=block.section_path,
             sequences=[chunk.sequence],
         )

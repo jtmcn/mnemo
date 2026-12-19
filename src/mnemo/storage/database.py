@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS figures (
     transcribed_at TEXT,
     stale INTEGER NOT NULL DEFAULT 0,
     caption TEXT NOT NULL DEFAULT '',
+    context TEXT NOT NULL DEFAULT '',
     UNIQUE(book_id, href)
 );
 CREATE INDEX IF NOT EXISTS idx_figures_book ON figures(book_id);

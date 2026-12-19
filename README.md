@@ -354,8 +354,9 @@ changed is flagged as possibly stale, not deleted) and are included in
 ## Figures
 
 EPUB images are figures. Each gets its own chunk in reading order, shown as
-`Figure 7-2 [figure, not yet transcribed]` until it is read. Three MCP tools
-work with them:
+`Figure 7-2 [figure, not yet transcribed]` until it is read. A numbered figure's
+chunk also ends with the book's sentences that cite it (`In the text: ...`), so
+search finds it by what the prose says about it. Three MCP tools work with them:
 
 - `list_figures` lists a book's figures by kind and status (`untranscribed`,
   `transcribed`, `stale`).

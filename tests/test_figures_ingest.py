@@ -43,6 +43,11 @@ def figure_html(*items: tuple[str, str]) -> str:
     return "".join(parts)
 
 
+def cited(text: str, label: str = "Figure 3-1") -> str:
+    """text as a chunk of a figure_html figure, with the prose that cites it."""
+    return f"{text}\nIn the text: Prose after {label}."
+
+
 TWO_FIGURES = figure_html(("Figure 3-1", "graphics/a.png"), ("Figure 3-2", "graphics/b.png"))
 TWO_IMAGES = {"graphics/a.png": png(200, 120), "graphics/b.png": png(300, 150)}
 
@@ -121,7 +126,7 @@ def test_ingest_stores_one_row_per_image_and_caches_it(tmp_path: Path) -> None:
         [seq] = f.sequences
         chunk = chunk_at(book.id, seq, db)
         assert chunk.content_type == ContentType.FIGURE
-        assert chunk.content == placeholder_text(f.label, "")
+        assert chunk.content == cited(placeholder_text(f.label, ""), f.label)
     cached = image_path(book.id, figs[0].image_hash, "image/png", db)
     assert cached.exists()
     assert cached.read_bytes() == TWO_IMAGES["graphics/a.png"]
@@ -155,7 +160,7 @@ def test_reindex_keeps_transcription_and_figure_id(tmp_path: Path) -> None:
     assert after.rendered == RENDERED and after.kind == "notation" and not after.stale
     assert after.transcription == {"events": []}
     chunk = chunk_at(book.id, after.sequences[0], db)
-    assert chunk.content == after.rendered and chunk.content_type == ContentType.NOTATION
+    assert chunk.content == cited(RENDERED) and chunk.content_type == ContentType.NOTATION
     other = figures_of(book.id, db)[1]
     assert chunk_at(book.id, other.sequences[0], db).content_type == ContentType.FIGURE
 
@@ -178,7 +183,7 @@ def test_reindex_with_changed_image_marks_stale_and_emits_placeholder(tmp_path: 
         assert after.rendered == RENDERED and after.transcription == {"events": []}
         assert after.image_hash != fig.image_hash
         chunk = chunk_at(book.id, after.sequences[0], db)
-        assert chunk.content == placeholder_text("Figure 3-1", "")
+        assert chunk.content == cited(placeholder_text("Figure 3-1", ""))
         assert chunk.content_type == ContentType.FIGURE
         assert image_path(book.id, after.image_hash, "image/png", db).exists()
         assert not image_path(book.id, fig.image_hash, "image/png", db).exists()
@@ -227,7 +232,7 @@ def test_byte_twins_merge_keeping_the_transcribed_row(tmp_path: Path) -> None:
     figs = figures_of(older.id, db)
     assert [f.href for f in figs] == ["graphics/a.png", "graphics/b.png"]
     assert figs[0].id == twin_fig.id and figs[0].rendered == RENDERED
-    assert chunk_at(older.id, figs[0].sequences[0], db).content == RENDERED
+    assert chunk_at(older.id, figs[0].sequences[0], db).content == cited(RENDERED)
     assert not (tmp_path / "figures" / newer.id).exists()
     assert image_path(older.id, figs[0].image_hash, "image/png", db).exists()
 
@@ -249,7 +254,7 @@ def test_byte_twins_both_transcribed_keep_the_newer(tmp_path: Path) -> None:
 
     fig = figures_of(older.id, db)[0]
     assert fig.id == twin_fig.id and fig.rendered == "new take"
-    assert chunk_at(older.id, fig.sequences[0], db).content == "new take"
+    assert chunk_at(older.id, fig.sequences[0], db).content == cited("new take")
 
 
 def test_repeated_image_keeps_its_transcription_in_both_chunks(tmp_path: Path) -> None:
@@ -264,7 +269,7 @@ def test_repeated_image_keeps_its_transcription_in_both_chunks(tmp_path: Path) -
     assert len(fig.sequences) == 2
     for seq in fig.sequences:
         chunk = chunk_at(book.id, seq, db)
-        assert chunk.content == RENDERED and chunk.content_type == ContentType.NOTATION
+        assert chunk.content == cited(RENDERED) and chunk.content_type == ContentType.NOTATION
 
 
 def test_cache_write_failure_does_not_undo_the_ingest(
@@ -422,7 +427,7 @@ def test_save_during_reindex_is_not_lost(tmp_path: Path, monkeypatch: pytest.Mon
     after = figures_of(book.id, db)[0]
     assert after.id == target.id and after.transcribed_at is not None
     assert after.rendered == "Figure 3-1 [diagram] Saved mid-reindex."
-    assert chunk_at(book.id, after.sequences[0], db).content == after.rendered
+    assert chunk_at(book.id, after.sequences[0], db).content == cited(after.rendered)
 
 
 def test_merge_prefers_a_current_reading_over_a_newer_stale_one() -> None:
@@ -463,3 +468,43 @@ def test_reindex_repairs_a_corrupt_cached_image(tmp_path: Path) -> None:
 
     assert path.read_bytes() == TWO_IMAGES["graphics/a.png"]
     assert figure_images(figures_of(book.id, db)[0], db)
+
+
+CITED = (
+    '<p>Intro.</p><p class="figure"><strong>Figure 3-1</strong></p>'
+    '<p class="image"><img src="graphics/a.png"/></p>'
+    "<p>Figure 3-1 shows a {word} voicing. Unrelated prose.</p>"
+)
+
+
+def test_placeholder_chunk_ends_with_the_citing_sentences(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    html = CITED.format(word="shell")
+    book = ingest(write_epub(tmp_path / "b.epub", html, {"graphics/a.png": png(200, 120)}), db)
+    [fig] = figures_of(book.id, db)
+    assert fig.context == "Figure 3-1 shows a shell voicing."
+    chunk = chunk_at(book.id, fig.sequences[0], db)
+    assert chunk.content == (
+        placeholder_text("Figure 3-1", "") + "\nIn the text: Figure 3-1 shows a shell voicing."
+    )
+
+
+def test_reindex_refreshes_context_and_recomposes_a_carried_transcription(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "m.db"
+    path = tmp_path / "b.epub"
+    images = {"graphics/a.png": png(200, 120)}
+    book = ingest(write_epub(path, CITED.format(word="shell"), images), db)
+    [fig] = figures_of(book.id, db)
+    transcribe(fig, db)
+    write_epub(path, CITED.format(word="rootless"), images)
+
+    run_reindex([book.id], db)
+
+    [after] = figures_of(book.id, db)
+    assert after.rendered == RENDERED
+    assert after.context == "Figure 3-1 shows a rootless voicing."
+    chunk = chunk_at(book.id, after.sequences[0], db)
+    assert chunk.content == f"{RENDERED}\nIn the text: Figure 3-1 shows a rootless voicing."
+    assert chunk.content.count("In the text:") == 1

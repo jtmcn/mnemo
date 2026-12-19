@@ -73,6 +73,7 @@ Figure extraction runs on every EPUB, with no per-book switch: every book's figu
   - Both the in-place update and the reindex carry-over depend on a figure owning exactly one chunk.
   - They link prev/next as usual.
 - **Placeholder text:** `Figure 7-2 [figure, not yet transcribed]`, plus the caption text when there is one. Placeholders are embedded like any chunk.
+- **Citing sentences.** For a "Figure N" (or "Fig. N") label, ingest collects the book's TEXT sentences that cite it (`fig`, `fig.` or `figure` then the number, not followed by a digit or `-digit`), de-duplicated and capped at 600 characters on a sentence boundary. They are stored in `figures.context` and end the figure's chunk as `In the text: <sentences>`, placeholder or transcribed; `rendered` and the `get_figure` header never carry them. They are refreshed on every reindex. (A semantic-search experiment found 8/8 queries in the top five with them, 6/8 without.)
 - **Image cache.** Ingest writes each image to `~/.mnemo/figures/<book_id>/<sha256>.<ext>`.
   - The book's `file_path` points into iCloud and can move or be evicted, so `get_figure` must not depend on it.
   - Removing a book (`remove_book`) deletes its directory.
@@ -90,7 +91,8 @@ Figure extraction runs on every EPUB, with no per-book switch: every book's figu
 | `sequence` | the chunk the figure lives in; rewritten on every ingest |
 | `kind` | `unknown`, `notation`, `diagram`, `photo` or `other` |
 | `transcription` | JSON, nullable; notation only, schema below |
-| `rendered` | the searchable text written into the chunk |
+| `rendered` | the searchable text written into the chunk, before its `In the text:` line |
+| `caption`, `context` | the printed caption; the sentences that cite the figure (migration 013) |
 | `confidence` | `high`, `medium` or `low`: the lowest of the events, or the agent's call for diagrams and photos |
 | `transcribed_by`, `prompt_version`, `transcribed_at` | supplied by the agent and the skill |
 | `stale` | 1 when a reindex finds a different image at the same `href` |
@@ -105,7 +107,7 @@ Figure extraction runs on every EPUB, with no per-book switch: every book's figu
 1. Before chunking, `store_book` reads the `figures` rows of every id in `replaces` and keeps them in memory.
 2. Byte-twins are identical files, so their rows share hrefs. Per href, keep the row that has a transcription; if both do, keep the newer `transcribed_at`. *(Builder's call, settled here.)*
 3. The chunker receives the kept rows keyed by href. For each `FIGURE` block whose href has a row:
-   - **Same `image_hash` with a transcription:** emit the saved `rendered` text with the saved content type, not a placeholder.
+   - **Same `image_hash` with a transcription:** emit the saved `rendered` text with the saved content type, not a placeholder, with the freshly collected `In the text:` line.
    - **Different hash:** emit a placeholder, keep the old transcription, and set `stale = 1`. `list_figures` reports it.
 4. After `book_repo.add`, reinsert the kept rows under the surviving id, with the same figure ids (a skill run in progress holds them), and with `sequence` updated.
 5. Rows whose href no longer appears are dropped, and their cached files deleted after the commit.
@@ -115,7 +117,7 @@ Summaries can be repointed after the delete because they have no foreign key. Fi
 ### Saving a transcription updates the chunk in place
 
 - `save_figure_transcription` writes the row, then rewrites that figure's chunk:
-  - `content` becomes `rendered`;
+  - `content` becomes `rendered`, plus the `In the text:` line when the figure has a context;
   - `content_type` becomes `NOTATION` for notation, `FIGURE` otherwise;
   - `token_count` is recounted;
   - the FTS row is updated and the chunk's vector replaced.
@@ -196,6 +198,7 @@ Labels: 7th comes down a 1/2 step; little finger: 3rd, 7th, 3rd
 - One line per event, and melody notes after the chord as `melody A5 G5`.
 - Low-confidence events end with `(uncertain: <unreadable text>)`.
 - A diagram or photo renders as `Figure 3-3 [diagram] Cycle of fifths: C F Bb Eb Ab Db Gb B E A D G.` or `Image 1 [photo] Bill Evans and Tony Bennett at the piano.`
+- The chunk adds a last line, `In the text: <the book's sentences that cite the figure>`, when there are any. `rendered` stops before it.
 
 ### Plugin skill: `mnemo:transcribe-figures`
 

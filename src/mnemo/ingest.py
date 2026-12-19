@@ -15,6 +15,7 @@ from typing import Any, Literal
 from mnemo.chunking import Chunker, ChunkerConfig
 from mnemo.figures.cache import remove_images, write_image
 from mnemo.figures.carry import apply_saved, build_figures, merge_previous
+from mnemo.figures.context import figure_contexts
 from mnemo.models import Book, Chunk, is_boilerplate_section
 from mnemo.parsing import ContentBlock
 from mnemo.storage import (
@@ -221,6 +222,7 @@ def store_book(
         summary_repo = SummaryRepository(conn)
         figure_repo = FigureRepository(conn)
         parsed = blocks
+        contexts = figure_contexts(parsed)
 
         def previous() -> list[Figure]:
             # Read before the delete: the cascade takes the figure rows with the book.
@@ -228,9 +230,9 @@ def store_book(
 
         def prepare(rows: list[Figure]) -> tuple[list[ContentBlock], list[Chunk], list[Figure]]:
             kept = merge_previous(rows, book.id)
-            out = apply_saved(parsed, kept)
+            out = apply_saved(parsed, kept, contexts)
             chunks = Chunker(chunker_config).chunk(book.id, out)
-            return out, chunks, build_figures(book.id, out, chunks, kept)
+            return out, chunks, build_figures(book.id, out, chunks, kept, contexts)
 
         first = previous()
         blocks, chunks, figures = prepare(first)

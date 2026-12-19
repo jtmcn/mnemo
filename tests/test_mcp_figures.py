@@ -15,7 +15,7 @@ from mnemo.mcp.tools_figures import (
     _save_figure_transcription_impl,
 )
 from tests.test_figure_service import NOTES, Lib, build, first_figure
-from tests.test_figures_ingest import TWO_FIGURES, TWO_IMAGES
+from tests.test_figures_ingest import TWO_FIGURES, TWO_IMAGES, png
 
 
 @pytest.fixture
@@ -198,3 +198,24 @@ def test_get_figure_without_staves_says_no_rows(db: Lib) -> None:
         conn.close()
     assert len(parts) == 2 and isinstance(parts[0], str)
     assert parts[0].endswith("Images follow: the whole figure; no music rows found.")
+
+
+def test_get_figure_header_leaves_out_the_citing_sentences(tmp_path: Path) -> None:
+    html = (
+        '<p class="figure"><strong>Figure 3-1</strong></p>'
+        '<p class="image"><img src="graphics/a.png"/></p>'
+        "<p>Figure 3-1 holds a quartal voicing.</p>"
+    )
+    lib = build(tmp_path, html, {"graphics/a.png": png(200, 120)})
+    fig = first_figure(lib)
+    _save(lib, fig.id, transcription=NOTES)
+    conn = lib.conn()
+    try:
+        parts = _get_figure_impl(lib.book.id, fig.id, conn=conn, db_path=lib.path)
+    finally:
+        conn.close()
+    assert isinstance(parts[0], str) and "D-7: F3 A3 C4 E4" in parts[0]
+    assert "quartal" not in parts[0]
+    assert (
+        "In the text: Figure 3-1 holds a quartal voicing." in lib.chunks()[fig.sequences[0]].content
+    )
