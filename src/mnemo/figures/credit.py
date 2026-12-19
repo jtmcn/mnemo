@@ -9,15 +9,14 @@ CREDIT_RE = re.compile(
     r"|used by permission)|all rights reserved|used by permission",
     re.IGNORECASE,
 )
-# A photo credit merged into the next paragraph: "[Name] Photo © [year] [by] [K.] First Last".
-_LEADING_CREDIT = re.compile(
-    r"^(?:[A-Z][\w’'-]*\s+){0,2}(?i:photo(?:graph)?)\s*(?:©|\((?i:c)\))\s*(?:\d{4}\s*)?"
-    r"(?:(?i:by)\s+)?(?:(?:[A-Z]\.\s+)?[A-Z][\w’'-]+\s+[A-Z][\w’'-]+\b)?"
-    r"(?:\s+(?i:all rights reserved))?\s*"
+# In prose only a sentence opening with a photo/© credit, or made of a credit, is one.
+_PROSE_CREDIT = re.compile(
+    r"^(?:(?:[A-Z][\w’'-]*\s+){0,2}(?i:photo(?:graph)?)\s*(?:©|\((?i:c)\)|(?i:by)\b)"
+    r"|©|\((?i:c)\)|(?i:copyright)\s*(?:©\s*)?\d{4}"
+    r"|(?i:(?:all rights reserved|used by permission|international copyright secured)[.!]?$))"
 )
 
 
-def without_credit(sentence: str) -> str:
-    """sentence less a leading photo credit, or "" if it is all credit."""
-    rest = _LEADING_CREDIT.sub("", sentence, count=1).strip()
-    return "" if CREDIT_RE.search(rest) else rest
+def is_prose_credit(sentence: str) -> bool:
+    """Whether a sentence of running text is a credit line, not prose about a figure."""
+    return bool(_PROSE_CREDIT.match(sentence))

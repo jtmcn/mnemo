@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from mnemo.figures.credit import without_credit
+from mnemo.figures.credit import is_prose_credit
 from mnemo.models import ContentType
 from mnemo.parsing import ContentBlock
 
@@ -45,7 +45,7 @@ def _sentences(content: str) -> list[str]:
         parts.append(content[start : end.end()])
         start = end.end()
     parts.append(content[start:])
-    return [s for s in (without_credit(p.strip()) for p in parts) if s]
+    return [s for s in (p.strip() for p in parts) if s and not is_prose_credit(s)]
 
 
 def figure_contexts(blocks: Iterable[ContentBlock]) -> dict[str, str]:

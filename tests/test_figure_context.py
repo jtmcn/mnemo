@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from mnemo.figures.context import CONTEXT_CAP, figure_contexts
 from mnemo.figures.text import chunk_text
 from mnemo.models import ContentType
@@ -172,24 +174,32 @@ def test_a_lowercase_word_after_a_period_does_not_start_a_sentence() -> None:
     }
 
 
-def test_credit_lines_are_left_out() -> None:
-    blocks = [
-        text("Photo © by Lee Tanner In figure 7-3 the root is gone. Photo ©1986 Brian McMillen"),
-        fig("Figure 7-3"),
-        text("Photo © by Phil Bray"),
-        fig("Bill Evans", "g/b.png"),
-        text("Photo ©1989 K. Gypsy Zaboroskie Chick Corea plays. X."),
-        fig("Figure 7-4", "g/c.png"),
-        text("Phil Stern Photo ©1958 Note: To use this book, read music. X."),
-        fig("Image 2", "g/d.png"),
-        text("Photo © by Tom Copi All Rights Reserved These three chords are basic. X."),
-    ]
-    assert figure_contexts(blocks) == {
-        "g/a.png": "In figure 7-3 the root is gone.",
-        "g/b.png": "Chick Corea plays.",
-        "g/c.png": "Note: To use this book, read music.",
-        "g/d.png": "These three chords are basic.",
-    }
+@pytest.mark.parametrize(
+    "credit",
+    [
+        "All Rights Reserved.",
+        "Photo © by Phil Bray",
+        "Photo © Lebrecht The tritone is unstable.",
+        "Photo © by Mary Lou Williams The tritone resolves.",
+        "Phil Stern Photo ©1958 Note: To use this book, read music.",
+        "© 1959 Fantasy Records.",
+        "Copyright 1931 Metro-Goldwyn-Mayer, Inc.",
+    ],
+)
+def test_a_sentence_starting_with_or_made_of_a_credit_is_left_out(credit: str) -> None:
+    assert figure_contexts([fig("Image 1"), text(credit)]) == {}
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Courtesy of the band, he played figure 3-1 softly.",
+        "Copyright law limits figure 3-1 to four bars.",
+        "Photographs of figure 3-1 are rare.",
+    ],
+)
+def test_prose_that_opens_like_a_credit_is_kept(prose: str) -> None:
+    assert figure_contexts([text(prose), fig("Figure 3-1")]) == {"g/a.png": prose}
 
 
 def test_the_following_sentence_still_fits_after_citing_ones_overflow() -> None:
