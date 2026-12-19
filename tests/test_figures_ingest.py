@@ -88,13 +88,17 @@ def chunk_at(book_id: str, sequence: int, db: Path) -> Chunk:
 
 
 def transcribe(
-    fig: Figure, db: Path, at: str = "2026-12-18T10:00:00Z", rendered: str = RENDERED
+    fig: Figure,
+    db: Path,
+    at: str = "2026-12-18T10:00:00Z",
+    rendered: str = RENDERED,
+    kind: str = "notation",
 ) -> None:
     conn = get_connection(db)
     try:
         FigureRepository(conn).save_transcription(
             fig.id,
-            kind="notation",
+            kind=kind,
             transcription={"events": []},
             rendered=rendered,
             confidence="high",
@@ -508,3 +512,17 @@ def test_reindex_refreshes_context_and_recomposes_a_carried_transcription(
     chunk = chunk_at(book.id, after.sequences[0], db)
     assert chunk.content == f"{RENDERED}\nIn the text: Figure 3-1 shows a rootless voicing."
     assert chunk.content.count("In the text:") == 1
+
+
+def test_reindex_keeps_drum_grid_notation(tmp_path: Path) -> None:
+    db = tmp_path / "m.db"
+    book = ingest(write_epub(tmp_path / "b.epub", TWO_FIGURES, TWO_IMAGES), db)
+    fig = figures_of(book.id, db)[0]
+    grid = "Image 1 [drum grid; confidence high]\nBossa: 4 (4/4, 16 steps)\n  BD: 1 7 9 15"
+    transcribe(fig, db, rendered=grid, kind="drum_grid")
+
+    run_reindex([book.id], db)
+
+    chunk = chunk_at(book.id, fig.sequences[0], db)
+    assert chunk.content_type == ContentType.NOTATION
+    assert chunk.content == cited(grid)

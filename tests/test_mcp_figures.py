@@ -32,6 +32,7 @@ async def test_save_tool_offers_only_savable_kinds() -> None:
     tool = next(t for t in await mcp.list_tools() if t.name == "save_figure_transcription")
     assert tool.parameters["properties"]["kind"]["enum"] == [
         "notation",
+        "drum_grid",
         "diagram",
         "photo",
         "other",

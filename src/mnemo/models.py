@@ -17,9 +17,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field
 
 SummaryKind = Literal["fiction", "nonfiction", "reference"]
-FigureKind = Literal["unknown", "notation", "diagram", "photo", "other"]
+FigureKind = Literal["unknown", "notation", "drum_grid", "diagram", "photo", "other"]
 # "unknown" only marks a figure nobody has transcribed yet.
-SavableKind = Literal["notation", "diagram", "photo", "other"]
+SavableKind = Literal["notation", "drum_grid", "diagram", "photo", "other"]
 Confidence = Literal["high", "medium", "low"]
 
 

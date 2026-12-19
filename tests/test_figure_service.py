@@ -486,3 +486,71 @@ def test_saved_chunk_ends_with_context_and_rendered_does_not(
     finally:
         conn.close()
     assert chunk.id in [r.id for r in hits]
+
+
+GRIDS = {
+    "grids": [
+        {
+            "name": "Bossa: 4",
+            "style": "Bossa Nova",
+            "time_signature": "4/4",
+            "steps": 16,
+            "rows": [{"instrument": "BD", "hits": [15, 1, 7, 9]}],
+            "confidence": "high",
+        },
+        {
+            "name": "Bossa: 5",
+            "time_signature": "4/4",
+            "steps": 16,
+            "rows": [{"instrument": "RS", "hits": [1, 3, 7, 9]}],
+            "confidence": "medium",
+        },
+    ]
+}
+
+
+def save_grids(lib: Lib, figure_id: str, **overrides: Any) -> str:
+    args: dict[str, Any] = {"kind": "drum_grid", "description": "", "transcription": GRIDS}
+    return save_notes(lib, figure_id, **(args | overrides))
+
+
+def test_save_drum_grid(db: Lib) -> None:
+    fig = first_figure(db)
+    save_grids(db, fig.id)
+
+    saved = first_figure(db)
+    assert saved.kind == "drum_grid" and saved.confidence == "medium"
+    assert saved.transcription is not None
+    assert saved.transcription["grids"][0]["rows"][0]["hits"] == [1, 7, 9, 15]
+    chunk = db.chunks()[fig.sequences[0]]
+    assert chunk.content_type == ContentType.NOTATION
+    assert chunk.content == f"{saved.rendered}\nIn the text: Prose after Figure 3-1."
+    assert "  BD: 1 7 9 15" in chunk.content
+    conn = db.conn()
+    try:
+        hits = ChunkRepository(conn).search_fts(
+            "Bossa", book_id=db.book.id, content_type=ContentType.NOTATION
+        )
+    finally:
+        conn.close()
+    assert chunk.id in [r.id for r in hits]
+
+
+def test_save_drum_grid_requires_transcription(db: Lib) -> None:
+    with pytest.raises(FigureError, match="drum_grid"):
+        save_grids(db, first_figure(db).id, transcription=None)
+
+
+def test_save_drum_grid_with_notation_body_rejected(db: Lib) -> None:
+    with pytest.raises(FigureError, match="grids"):
+        save_grids(db, first_figure(db).id, transcription=NOTES)
+    assert first_figure(db).kind == "unknown"
+
+
+def test_resave_drum_grid_as_diagram_resets_content_type(db: Lib) -> None:
+    fig = first_figure(db)
+    save_grids(db, fig.id)
+    save_notes(
+        db, fig.id, kind="diagram", transcription=None, description="A grid", confidence="high"
+    )
+    assert db.chunks()[fig.sequences[0]].content_type == ContentType.FIGURE
