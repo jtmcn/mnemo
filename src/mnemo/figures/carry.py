@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from mnemo.figures.cache import image_hash
-from mnemo.figures.text import chunk_text
+from mnemo.figures.text import chunk_text, content_type_for
 from mnemo.models import Chunk, ContentType
 from mnemo.parsing import ContentBlock
 from mnemo.storage.figures import Figure
@@ -67,7 +67,7 @@ def apply_saved(
             and not row.stale
             and row.image_hash == image_hash(block.figure.data)
         ):
-            kind = ContentType.NOTATION if row.kind == "notation" else ContentType.FIGURE
+            kind = content_type_for(row.kind)
             content = row.rendered
         context = contexts.get(block.figure.href, "")
         out.append(replace(block, content=chunk_text(content, context), content_type=kind))

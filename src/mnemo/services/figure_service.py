@@ -17,13 +17,13 @@ from pydantic_core import ErrorDetails
 
 from mnemo.chunking import count_tokens
 from mnemo.figures.cache import image_path
+from mnemo.figures.drum_grid import DrumGridTranscription, lowest_grid_confidence
 from mnemo.figures.rows import figure_rows, fit
-from mnemo.figures.text import chunk_text, render_text
+from mnemo.figures.text import chunk_text, content_type_for, render_text
 from mnemo.figures.transcription import Transcription, lowest_confidence
 from mnemo.ingest import vector_metadata
 from mnemo.models import (
     Confidence,
-    ContentType,
     FigureKind,
     SavableKind,
     is_boilerplate_section,
@@ -110,7 +110,7 @@ def _validated(
     description: str,
     transcription: dict[str, Any] | None,
     confidence: Confidence | None,
-) -> tuple[Transcription | None, Confidence]:
+) -> tuple[Transcription | DrumGridTranscription | None, Confidence]:
     # Callers may pass any string; a bad literal in the row would break loading the book's figures.
     kinds = get_args(SavableKind)
     if kind not in kinds:
@@ -126,6 +126,15 @@ def _validated(
             errors = e.errors()
             raise FigureError(f"invalid transcription: {_problems(errors)}", errors) from None
         return parsed, confidence or lowest_confidence(parsed)
+    if kind == "drum_grid":
+        if transcription is None:
+            raise FigureError("A drum_grid figure needs a transcription with grids")
+        try:
+            grids = DrumGridTranscription.model_validate(transcription)
+        except ValidationError as e:
+            errors = e.errors()
+            raise FigureError(f"invalid drum grids: {_problems(errors)}", errors) from None
+        return grids, confidence or lowest_grid_confidence(grids)
     if not description.strip():
         raise FigureError(f"A {kind} figure needs a description")
     if confidence is None:
@@ -153,7 +162,7 @@ def save_transcription(
         raise FigureError(f"Figure {figure_id} not found in book {book_id}")
     parsed, conf = _validated(kind, description, transcription, confidence)
     rendered = render_text(fig.label, kind, description.strip(), parsed, conf, fig.caption)
-    content_type = ContentType.NOTATION if kind == "notation" else ContentType.FIGURE
+    content_type = content_type_for(kind)
     # rendered is what get_figure shows; only the chunk carries the citing sentences.
     content = chunk_text(rendered, fig.context)
 

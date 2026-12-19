@@ -1,13 +1,15 @@
 import pytest
 from pydantic import ValidationError
 
-from mnemo.figures.text import render_text
+from mnemo.figures.drum_grid import DrumGridTranscription
+from mnemo.figures.text import content_type_for, render_text
 from mnemo.figures.transcription import (
     FigureEvent,
     Staff,
     Transcription,
     lowest_confidence,
 )
+from mnemo.models import ContentType
 
 
 def _t(*events: FigureEvent) -> Transcription:
@@ -129,3 +131,72 @@ def test_lowest_confidence():
     assert lowest_confidence(_t(ev("high"), ev("medium"))) == "medium"
     assert lowest_confidence(_t(ev("medium"), ev("low"), ev("high"))) == "low"
     assert lowest_confidence(_t(ev("high"))) == "high"
+
+
+GRID = {
+    "name": "Bossa: 4",
+    "style": "Bossa Nova",
+    "time_signature": "4/4",
+    "steps": 16,
+    "rows": [
+        {"instrument": "CY", "hits": [1, 3, 5, 7, 9, 11, 13, 15]},
+        {"instrument": "CH", "hits": [5, 13]},
+        {"instrument": "RS", "hits": [4, 7, 11, 12, 15]},
+        {"instrument": "BD", "hits": [1, 7, 9, 15]},
+    ],
+    "confidence": "high",
+}
+
+
+def _grids(*grids: dict) -> DrumGridTranscription:
+    return DrumGridTranscription.model_validate({"grids": list(grids)})
+
+
+def test_render_drum_grid():
+    text = render_text("Image 5", "drum_grid", "", _grids(GRID), "high")
+    assert text == (
+        "Image 5 [drum grid; confidence high]\n"
+        "Bossa: 4 (Bossa Nova, 4/4, 16 steps)\n"
+        "  CY: 1 3 5 7 9 11 13 15\n"
+        "  CH: 5 13\n"
+        "  RS: 4 7 11 12 15\n"
+        "  BD: 1 7 9 15"
+    )
+
+
+def test_render_drum_grid_details():
+    plain = {**GRID, "style": None, "unsure": ["BD 9", "SD 3"]}
+    second = {**GRID, "name": "Bossa: 5"}
+    lines = render_text(
+        "Image 5",
+        "drum_grid",
+        "Afro-Cuban",
+        _grids(plain, second),
+        "high",
+        caption="Two bossa patterns",
+    ).splitlines()
+    assert lines[0] == "Image 5 [drum grid, Afro-Cuban; confidence high]"
+    assert lines[1] == "Two bossa patterns"
+    assert lines[2] == "Bossa: 4 (4/4, 16 steps) (unsure: BD 9, SD 3)"
+    assert lines[7] == "Bossa: 5 (Bossa Nova, 4/4, 16 steps)"
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("notation", ContentType.NOTATION),
+        ("drum_grid", ContentType.NOTATION),
+        ("diagram", ContentType.FIGURE),
+        ("photo", ContentType.FIGURE),
+        ("other", ContentType.FIGURE),
+        ("unknown", ContentType.FIGURE),
+    ],
+)
+def test_content_type_for(kind, expected):
+    assert content_type_for(kind) == expected
+
+
+def test_render_drum_grid_without_time_signature():
+    g = {k: v for k, v in GRID.items() if k != "time_signature"}
+    text = render_text("Image 5", "drum_grid", "", _grids(g), "high")
+    assert text.splitlines()[1] == "Bossa: 4 (Bossa Nova, 16 steps)"

@@ -255,7 +255,8 @@ def search_books(
         book_id: Optional 6-char book ID to search within one book only
         content_type: Optional filter - "text", "code", "table", "diagram", "math",
             "figure" (images not transcribed as music: placeholders, diagrams,
-            photos) or "notation" (transcribed music)
+            photos) or "notation" (transcribed music and
+            drum grids)
         top_k: Maximum results to return (default 10, max 50)
         mode: Search mode - hybrid (default, recommended), semantic, or keyword
         section: Optional section name to filter results (e.g., 'Chapter 3',
