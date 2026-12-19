@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mnemo.models import Confidence
 
 _RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2}
 
 
+# Agents write this JSON; a misspelled key must fail, not vanish.
 class GridRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     instrument: str
     hits: list[int] = Field(min_length=1)
 
@@ -28,6 +31,8 @@ class GridRow(BaseModel):
 
 
 class DrumGrid(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     style: str | None = None
     time_signature: str = Field(pattern=r"^\d+/\d+$")
@@ -58,6 +63,8 @@ class DrumGrid(BaseModel):
 
 
 class DrumGridTranscription(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     grids: list[DrumGrid] = Field(min_length=1)
 
 

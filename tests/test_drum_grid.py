@@ -89,3 +89,16 @@ def test_empty_rows_hits_name_grids_rejected(body: dict[str, Any]) -> None:
 def test_lowest_grid_confidence() -> None:
     t = parse(grid(confidence="high"), grid(confidence="low"), grid(confidence="medium"))
     assert lowest_grid_confidence(t) == "low"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"grids": [grid(unsur=["BD 9"])]},
+        {"grids": [grid(rows=[{"instrument": "BD", "hits": [1], "accent": True}])]},
+        {"grids": [grid()], "legend": {}},
+    ],
+)
+def test_unknown_keys_rejected(body: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        DrumGridTranscription.model_validate(body)
