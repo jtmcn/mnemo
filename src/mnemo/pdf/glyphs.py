@@ -144,6 +144,9 @@ KEYED_GLYPHS: dict[str, dict[str, str]] = {
     "Times-PhoneticIPA": {"gcursive": "g"},
 }
 
+# Codes of the standard Symbol font that pdfminer, reading it as Latin text, can't decode.
+_SYMBOL_CODES = {176: "°"}
+
 # Math Pi's own glyph names; a name such as "Delta" or "space" reads correctly already.
 _NUMBERED_NAME = re.compile(r"H\d+")
 
@@ -233,6 +236,9 @@ class GlyphAwareAggregator(PDFPageAggregator):
 
     def handle_undefined_char(self, font: PDFFont, cid: int) -> str:
         # A Math Pi code with no glyph name can't be identified, so it is dropped.
-        if is_math_pi(self._glyph_rsrcmgr.base_font(font)):
+        base_font = self._glyph_rsrcmgr.base_font(font)
+        if is_math_pi(base_font):
             return ""
+        if base_font.rpartition("+")[2] == "Symbol" and cid in _SYMBOL_CODES:
+            return _SYMBOL_CODES[cid]
         return super().handle_undefined_char(font, cid)

@@ -806,6 +806,12 @@ class TestPdfMathGlyphs:
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
         assert "(cid:1)" in text
 
+    def test_symbol_font_without_an_encoding_reads_its_degree_sign(self, parser, tmp_path):
+        runs = [Run(72, 700, "20 "), Run(85, 700, "\xb0", font="F11"), Run(89, 700, "C")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "°" in text
+        assert "(cid:" not in text
+
     def test_pi_font_without_differences_drops_glyphs(self, parser, tmp_path):
         runs = [Run(72, 700, "\x01\x02", font="F4")]
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])

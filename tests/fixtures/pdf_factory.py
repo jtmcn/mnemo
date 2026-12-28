@@ -398,7 +398,7 @@ def _pi_font(base_font: bytes, differences: bytes | None, to_unicode: int | None
 
 
 # Object id of the one ToUnicode stream, right after the fonts.
-_TO_UNICODE_ID = 13
+_TO_UNICODE_ID = 14
 
 _RUN_FONTS = [
     b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
@@ -418,6 +418,7 @@ _RUN_FONTS = [
     _pi_font(b"CCCCCC+ProgressivePi", None),
     _pi_font(b"DDDDDD+MathematicalPiLTStd", b"5 /Delta", _TO_UNICODE_ID),
     _pi_font(b"EEEEEE+Times-PhoneticIPA", b"6 /gcursive", _TO_UNICODE_ID),
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
 ]
 _TO_UNICODE = (
     b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
@@ -432,14 +433,14 @@ def create_runs_pdf(
     pages: list[list[Run]],
     outline: list[tuple[str, int, float]] | None = None,
 ) -> Path:
-    """Place text runs at exact coordinates in fonts F1-F10, with an optional flat outline.
+    """Place text runs at exact coordinates in fonts F1-F11, with an optional flat outline.
 
     Outline tuples are (title, page index, top y). Object layout: 1 catalog,
-    2 pages, 3-12 fonts, 13 ToUnicode, then a page and its content stream per page, then outlines.
+    2 pages, 3-13 fonts, 14 ToUnicode, then a page and its content stream per page, then outlines.
     """
     outline = outline or []
-    page_ids = [14 + 2 * i for i in range(len(pages))]
-    outline_root = 14 + 2 * len(pages)
+    page_ids = [15 + 2 * i for i in range(len(pages))]
+    outline_root = 15 + 2 * len(pages)
     resources = b" /Resources << /Font << " + b" ".join(
         b"/F%d %d 0 R" % (i + 1, i + 3) for i in range(len(_RUN_FONTS))
     )
