@@ -6,12 +6,20 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from pdfminer.layout import LAParams
+from pdfminer.psparser import LIT
 
 from mnemo.models import ContentType
 from mnemo.parsing import parse_book
 from mnemo.parsing.models import ContentBlock
 from mnemo.pdf import PdfParser
-from mnemo.pdf.glyphs import MATH_PI_GLYPHS
+from mnemo.pdf.glyphs import (
+    MATH_PI_GLYPHS,
+    GlyphAwareAggregator,
+    GlyphNameResourceManager,
+    glyph_fixes,
+    glyph_names,
+)
 from mnemo.pdf.headings import (
     bookmark_chapter,
     chapter_number,
@@ -843,7 +851,29 @@ class TestPdfMathGlyphs:
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
         assert expected in text
 
-    def test_table_covers_the_spec_appendix(self):
+    def test_unreadable_name_is_not_read_as_the_key_at_its_code(self):
+        standard = {58: ":", 97: "a", 98: "b", 99: "c"}
+        oblique = {97: "H11005", 98: "H99999", 99: "H9251"}
+        fixes = glyph_fixes("ABCDEF+MathematicalPiOneOblique", oblique, standard)
+        assert fixes == {97: "=", 98: "", 99: "α"}
+        assert glyph_fixes("ABCDEF+ProgressivePi", {58: "G12"}, {58: ":"}) == {}
+        # A readable name still stands for its key.
+        assert glyph_fixes("ABCDEF+ProgressivePi", {2: "colon"}, {}) == {2: "→"}
+
+    def test_undecodable_glyph_name_still_takes_up_its_code(self):
+        differences = [1, LIT(b"\xff\xfe"), LIT("H11005"), LIT("H9260")]
+        names = glyph_names({"Encoding": {"Differences": differences}})
+        assert names == {2: "H11005", 3: "H9260"}
+
+    def test_cid_symbol_font_keeps_its_placeholder(self):
+        # A CID font's 176 is a glyph index, not a Symbol code.
+        resources = GlyphNameResourceManager()
+        spec = {"Subtype": LIT("CIDFontType2"), "BaseFont": LIT("ABCDEF+Symbol")}
+        font = resources.get_font(None, spec)
+        device = GlyphAwareAggregator(resources, LAParams())
+        assert device.handle_undefined_char(font, 176) == "(cid:176)"
+
+    def test_table_holds_the_glyphs_seen_in_print(self):
         assert len(MATH_PI_GLYPHS) == 87
         assert MATH_PI_GLYPHS["H11601"] == "∼"
         assert MATH_PI_GLYPHS["H11005"] == "="

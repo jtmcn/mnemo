@@ -10,6 +10,7 @@ from typing import Any
 
 from pdfminer.cmapdb import UnicodeMap
 from pdfminer.converter import PDFPageAggregator
+from pdfminer.encodingdb import name2unicode
 from pdfminer.layout import LAParams
 from pdfminer.pdffont import PDFFont, PDFSimpleFont
 from pdfminer.pdfinterp import PDFResourceManager
@@ -169,8 +170,10 @@ def glyph_names(spec: Mapping[str, Any]) -> dict[int, str]:
         item = resolve1(item)
         if isinstance(item, int):
             code = item
-        elif isinstance(item, PSLiteral) and isinstance(item.name, str):
-            names[code] = item.name
+        elif isinstance(item, PSLiteral):
+            # pdfminer leaves a name it can't decode as bytes; it still takes up its code.
+            if isinstance(item.name, str):
+                names[code] = item.name
             code += 1
     return names
 
@@ -189,10 +192,20 @@ def glyph_fixes(
     keyed = KEYED_GLYPHS.get(base_font.rpartition("+")[2], {})
     for code in names.keys() | encoding.keys() if keyed else ():
         # A subset may leave its codes unnamed, so fall back to the key the code types.
-        char = keyed.get(names.get(code, "")) or keyed.get(encoding.get(code, ""))
+        named = names.get(code)
+        key = encoding.get(code, "") if named is None else _typed_key(named)
+        char = keyed.get(named or "") or keyed.get(key)
         if char:
             fixes[code] = char
     return fixes
+
+
+def _typed_key(name: str) -> str:
+    """The character a standard glyph name stands for ("colon" is ":"), or "" for any other."""
+    try:
+        return name2unicode(name)
+    except (KeyError, ValueError):
+        return ""
 
 
 class GlyphNameResourceManager(PDFResourceManager):
@@ -238,7 +251,9 @@ class GlyphAwareAggregator(PDFPageAggregator):
         # A Math Pi code with no glyph name can't be identified, so it is dropped.
         base_font = self._glyph_rsrcmgr.base_font(font)
         if is_math_pi(base_font):
+            logger.debug("dropped unnamed Mathematical Pi code %d", cid)
             return ""
-        if base_font.rpartition("+")[2] == "Symbol" and cid in _SYMBOL_CODES:
+        symbol = isinstance(font, PDFSimpleFont) and base_font.rpartition("+")[2] == "Symbol"
+        if symbol and cid in _SYMBOL_CODES:
             return _SYMBOL_CODES[cid]
         return super().handle_undefined_char(font, cid)
