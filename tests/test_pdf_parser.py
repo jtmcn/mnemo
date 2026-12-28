@@ -811,8 +811,35 @@ class TestPdfMathGlyphs:
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
         assert "(cid:" not in text
 
+    @pytest.mark.parametrize(
+        ("font", "codes", "expected"),
+        [
+            # The glyph names say =, κ and a space; the ToUnicode map says 5, ! and a space.
+            ("F6", "\x01\x02\x04\x01", "a=κ =b"),
+            # An unknown numbered glyph is dropped, not read as the map's "7".
+            ("F6", "\x01\x03\x01", "a==b"),
+            # Glyphs named, or coded, by the key that types them.
+            ("F7", "\x01", "aρb"),
+            ("F8", ":M#", "a→⇆≡b"),
+            # A key the table lacks keeps its own reading.
+            ("F7", "\x02", "aQb"),
+            ("F8", "Z", "aZb"),
+            # A map that is right stays in charge.
+            ("F9", "\x05", "a∆b"),
+            ("F10", "\x06", "agb"),
+        ],
+    )
+    def test_glyph_identity_beats_a_wrong_character_map(
+        self, parser, tmp_path, font, codes, expected
+    ):
+        end = 77 + 6 * len(codes)
+        runs = [Run(72, 700, "a"), Run(77, 700, codes, font=font), Run(end, 700, "b")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert expected in text
+
     def test_table_covers_the_spec_appendix(self):
-        assert len(MATH_PI_GLYPHS) == 86
+        assert len(MATH_PI_GLYPHS) == 87
+        assert MATH_PI_GLYPHS["H11601"] == "∼"
         assert MATH_PI_GLYPHS["H11005"] == "="
         assert MATH_PI_GLYPHS["H9271"] == "υ"
         assert MATH_PI_GLYPHS["H11088"] == "⩽"
