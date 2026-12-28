@@ -370,7 +370,10 @@ MCP tools work with them:
 Drum-machine pages save as `drum_grid`: one grid per pattern, each instrument
 with the steps it hits, and which of those are flams. They are searchable as
 notation (`BD: 1 7 9 15`), and `get_figure` returns their saved JSON, so a
-program can load the patterns.
+program can load the patterns. Rows saved before 5.9.0 have no `flams` key,
+which means none were recorded, not that the page has none.
+Restart open MCP servers after upgrading to 5.9.0: a server still on 5.8.0
+rejects any grid that has a `flams` key, even an empty one.
 Don't go back to 5.7.x after saving one: 5.7.x doesn't know the kind, so that
 book's figures stop loading until you upgrade again.
 

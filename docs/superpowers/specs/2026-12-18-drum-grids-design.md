@@ -56,8 +56,8 @@ A blind test on three pages (Bossa 4–6, Pop 1–3, Ska Break 1–3) read all 1
 - `grids`: at least one, in page order.
 - `name`: as printed. `style`: optional, as printed on the page or its section.
 - `time_signature`: optional, `^\d+/\d+$`, given only when printed. `steps`: 1–64.
-- `rows`: at least one; `instrument` is the printed row label, non-empty, unique within the grid; `hits` are step numbers in 1..`steps`, stored sorted and de-duplicated. Rows with no hits are left out.
-- `confidence` per grid; `unsure` lists doubtful cells as `"BD 9"`. The figure's confidence is the lowest grid's unless the caller passes one.
+- `rows`: at least one; `instrument` is the printed row label, non-empty, unique within the grid; `hits` are step numbers in 1..`steps`, stored sorted and de-duplicated. Rows with no hits are left out. `flams` (added in 5.9.0) is optional: steps that are also in `hits`, stored sorted and de-duplicated. Rows saved before 5.9.0 have no `flams` key, meaning none were recorded.
+- `confidence` per grid; `unsure` lists doubtful cells as `"BD 9"`, and a flam only the staff shows as `"SD 9 flam"`. The figure's confidence is the lowest grid's unless the caller passes one.
 
 ### Saving
 
@@ -76,13 +76,13 @@ Bossa: 4 (Bossa Nova, 4/4, 16 steps)
   BD: 1 7 9 15
 ```
 
-One block per grid; `(unsure: BD 9)` ends a grid's heading line when set. The `In the text:` context line follows as for every figure.
+One block per grid; `(unsure: BD 9)` ends a grid's heading line when set. A row with flams ends with them: `SD: 5 9 13 (flam: 9)`. The `In the text:` context line follows as for every figure.
 
 ### `get_figure`
 
 For a saved figure with structured data (`notation` or `drum_grid`), the header adds the stored JSON after the rendered text, so a consumer reads data without parsing. A saved figure already shows its rendered text, so this exposes nothing new to a re-reader.
 
-### Skill (`transcribe-figures`, prompt version 2)
+### Skill (`transcribe-figures`, prompt version 2; 3 since 5.9.0)
 
 A short "Drum grids" section, from the test:
 
@@ -90,6 +90,7 @@ A short "Drum grids" section, from the test:
 - Identify rows by position and the printed arrows; small stencil labels blur (`SD` and `BD` both read as "8D").
 - Count long runs cell by cell against the step numbers.
 - Cross-check each grid against its drum staff when there is one; mark disagreements in `unsure`.
+- List flams the grid marks in `flams`; put one only the staff shows in `unsure` as `"SD 9 flam"` (version 3).
 - Use the enlarged strips when they cover the grid; otherwise read the whole page and grade confidence accordingly.
 
 ## Testing

@@ -247,7 +247,7 @@ def save_figure_transcription(
             For drum_grid, {"grids": [...]}, each grid with name, optional style,
             optional time_signature ("4/4"), steps (1-64), rows of {instrument, hits: [step, ...]}
             with optional flams (the hits printed with a flam mark), confidence and
-            optional unsure (cells like "BD 9")
+            optional unsure (cells like "BD 9"; "SD 9 flam" for a doubtful flam)
         transcribed_by: Name of the model or person transcribing
         prompt_version: Version of the transcription instructions followed
     """

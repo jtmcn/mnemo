@@ -120,7 +120,8 @@ Save a page of step grids as `drum_grid`, one grid per pattern, in page order.
 - List a row's flams in `flams`, as steps that are also in `hits`. Look for the
   book's own mark, such as a small `F` just left of a filled cell (in the margin
   for step 1), and for a grace note on the staff. If only the staff shows it,
-  leave it out of `flams` and put the cell in `unsure`.
+  leave it out of `flams` and put `"SD 9 flam"` in `unsure`; a bare `"SD 9"`
+  means the hit itself is in doubt.
 - Leave out rows with no hits. Steps count from 1.
 - Give `time_signature` only when the page prints one; otherwise leave it out.
 
