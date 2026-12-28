@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mnemo.figures.drum_grid import DrumGrid, DrumGridTranscription
+from mnemo.figures.drum_grid import DrumGrid, DrumGridTranscription, GridRow
 from mnemo.figures.transcription import FigureEvent, Transcription
 from mnemo.models import Confidence, ContentType, FigureKind
 
@@ -23,12 +23,17 @@ def content_type_for(kind: str) -> ContentType:
     return ContentType.NOTATION if kind in ("notation", "drum_grid") else ContentType.FIGURE
 
 
+def _row_line(row: GridRow) -> str:
+    line = f"  {row.instrument}: {' '.join(map(str, row.hits))}"
+    return f"{line} (flam: {' '.join(map(str, row.flams))})" if row.flams else line
+
+
 def _grid_lines(grid: DrumGrid) -> list[str]:
     details = ", ".join(x for x in (grid.style, grid.time_signature, f"{grid.steps} steps") if x)
     heading = f"{grid.name} ({details})"
     if grid.unsure:
         heading += f" (unsure: {', '.join(grid.unsure)})"
-    return [heading, *(f"  {r.instrument}: {' '.join(map(str, r.hits))}" for r in grid.rows)]
+    return [heading, *(_row_line(r) for r in grid.rows)]
 
 
 def _event_line(event: FigureEvent) -> str:

@@ -107,3 +107,17 @@ def test_unknown_keys_rejected(body: dict[str, Any]) -> None:
 def test_time_signature_optional() -> None:
     body = {k: v for k, v in grid().items() if k != "time_signature"}
     assert parse(body).grids[0].time_signature is None
+
+
+def test_flams_sorted_and_deduplicated() -> None:
+    t = parse(grid(rows=[{"instrument": "SD", "hits": [5, 9, 13], "flams": [13, 5, 13]}]))
+    assert t.grids[0].rows[0].flams == [5, 13]
+
+
+def test_flams_default_to_none() -> None:
+    assert parse(grid()).grids[0].rows[0].flams == []
+
+
+def test_flam_off_a_hit_rejected() -> None:
+    with pytest.raises(ValidationError, match="SD: flam at step 6 is not a hit"):
+        parse(grid(rows=[{"instrument": "SD", "hits": [5, 13], "flams": [5, 6]}]))

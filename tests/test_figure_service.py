@@ -536,6 +536,26 @@ def test_save_drum_grid(db: Lib) -> None:
     assert chunk.id in [r.id for r in hits]
 
 
+def test_save_drum_grid_with_flams(db: Lib) -> None:
+    rows = [
+        {"instrument": "SD", "hits": [5, 9, 13], "flams": [13, 9]},
+        {"instrument": "BD", "hits": [1, 9]},
+    ]
+    body = {"grids": [{"name": "Break: 1", "steps": 16, "rows": rows, "confidence": "high"}]}
+    save_grids(db, first_figure(db).id, transcription=body)
+
+    saved = first_figure(db)
+    assert saved.transcription is not None and saved.rendered is not None
+    assert saved.transcription["grids"][0]["rows"][0]["flams"] == [9, 13]
+    assert saved.rendered.splitlines()[-2:] == ["  SD: 5 9 13 (flam: 9 13)", "  BD: 1 9"]
+    conn = db.conn()
+    try:
+        found = ChunkRepository(conn).search_fts('"SD: 5 9 13"', book_id=db.book.id)
+    finally:
+        conn.close()
+    assert db.chunks()[first_figure(db).sequences[0]].id in [r.id for r in found]
+
+
 def test_save_drum_grid_requires_transcription(db: Lib) -> None:
     with pytest.raises(FigureError, match="drum_grid"):
         save_grids(db, first_figure(db).id, transcription=None)
