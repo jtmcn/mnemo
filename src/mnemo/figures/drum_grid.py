@@ -15,6 +15,8 @@ class GridRow(BaseModel):
 
     instrument: str
     hits: list[int] = Field(min_length=1)
+    # The hits printed with a flam mark.
+    flams: list[int] = []
 
     @field_validator("instrument")
     @classmethod
@@ -24,10 +26,17 @@ class GridRow(BaseModel):
             raise ValueError("instrument must not be empty")
         return v
 
-    @field_validator("hits")
+    @field_validator("hits", "flams")
     @classmethod
-    def _hits(cls, v: list[int]) -> list[int]:
+    def _steps(cls, v: list[int]) -> list[int]:
         return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _flams_are_hits(self) -> GridRow:
+        for step in self.flams:
+            if step not in self.hits:
+                raise ValueError(f"{self.instrument}: flam at step {step} is not a hit")
+        return self
 
 
 class DrumGrid(BaseModel):

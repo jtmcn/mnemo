@@ -17,7 +17,7 @@ A blind test on three pages (Bossa 4–6, Pop 1–3, Ska Break 1–3) read all 1
 ## Non-goals
 
 - Mapping printed labels (`BD`, `CPS`) to drum names or MIDI notes. The book's legend varies; the consumer maps.
-- Velocity, swing, flam, or per-step accent values. Accent is whatever row the book prints (here `AC`).
+- Velocity, swing, flam (added in 5.9.0 as `flams` on a row), or per-step accent values. Accent is whatever row the book prints (here `AC`).
 - Melodic step sequences (pitch per step). A different shape; add it when a book needs it.
 - Fixing the row cutter so every pattern gets an enlarged strip. The test read the uncovered patterns correctly from the whole page; revisit if accuracy drops.
 - Any migration. `figures.kind` is free text and `figures.transcription` is JSON.

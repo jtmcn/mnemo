@@ -16,7 +16,7 @@ as it is done, so an interrupted run keeps its work.
 Write only what the image shows. Never fill in notes from the surrounding text
 or from what you know of the piece.
 
-Pass `prompt_version: transcribe-figures/2`, and `transcribed_by`: your model name.
+Pass `prompt_version: transcribe-figures/3`, and `transcribed_by`: your model name.
 
 ## Steps
 
@@ -117,6 +117,10 @@ Save a page of step grids as `drum_grid`, one grid per pattern, in page order.
   where they disagree, or you are unsure, in `unsure` as `"BD 9"`.
 - Use the enlarged strips when they cover the grid; otherwise read the whole
   page and grade confidence accordingly.
+- List a row's flams in `flams`, as steps that are also in `hits`. Look for the
+  book's own mark, such as a small `F` just left of a filled cell (in the margin
+  for step 1), and for a grace note on the staff. If only the staff shows it,
+  leave it out of `flams` and put the cell in `unsure`.
 - Leave out rows with no hits. Steps count from 1.
 - Give `time_signature` only when the page prints one; otherwise leave it out.
 
@@ -125,6 +129,9 @@ Save a page of step grids as `drum_grid`, one grid per pattern, in page order.
   {"name": "Bossa: 4", "style": "Bossa Nova", "time_signature": "4/4", "steps": 16,
    "rows": [{"instrument": "CY", "hits": [1, 3, 5, 7, 9, 11, 13, 15]},
             {"instrument": "BD", "hits": [1, 7, 9, 15]}],
+   "confidence": "high", "unsure": []},
+  {"name": "Break: 1", "steps": 16,
+   "rows": [{"instrument": "SD", "hits": [5, 9, 13], "flams": [9]}],
    "confidence": "high", "unsure": []}
 ]}
 ```
