@@ -6,12 +6,20 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from pdfminer.layout import LAParams
+from pdfminer.psparser import LIT
 
 from mnemo.models import ContentType
 from mnemo.parsing import parse_book
 from mnemo.parsing.models import ContentBlock
 from mnemo.pdf import PdfParser
-from mnemo.pdf.glyphs import MATH_PI_GLYPHS
+from mnemo.pdf.glyphs import (
+    MATH_PI_GLYPHS,
+    GlyphAwareAggregator,
+    GlyphNameResourceManager,
+    glyph_fixes,
+    glyph_names,
+)
 from mnemo.pdf.headings import (
     bookmark_chapter,
     chapter_number,
@@ -806,13 +814,68 @@ class TestPdfMathGlyphs:
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
         assert "(cid:1)" in text
 
+    def test_symbol_font_without_an_encoding_reads_its_degree_sign(self, parser, tmp_path):
+        runs = [Run(72, 700, "20 "), Run(85, 700, "\xb0", font="F11"), Run(89, 700, "C")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert "°" in text
+        assert "(cid:" not in text
+
     def test_pi_font_without_differences_drops_glyphs(self, parser, tmp_path):
         runs = [Run(72, 700, "\x01\x02", font="F4")]
         text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
         assert "(cid:" not in text
 
-    def test_table_covers_the_spec_appendix(self):
-        assert len(MATH_PI_GLYPHS) == 86
+    @pytest.mark.parametrize(
+        ("font", "codes", "expected"),
+        [
+            # The glyph names say =, κ and a space; the ToUnicode map says 5, ! and a space.
+            ("F6", "\x01\x02\x04\x01", "a=κ =b"),
+            # An unknown numbered glyph is dropped, not read as the map's "7".
+            ("F6", "\x01\x03\x01", "a==b"),
+            # Glyphs named, or coded, by the key that types them.
+            ("F7", "\x01", "aρb"),
+            ("F8", ":M#", "a→⇆≡b"),
+            # A key the table lacks keeps its own reading.
+            ("F7", "\x02", "aQb"),
+            ("F8", "Z", "aZb"),
+            # A map that is right stays in charge.
+            ("F9", "\x05", "a∆b"),
+            ("F10", "\x06", "agb"),
+        ],
+    )
+    def test_glyph_identity_beats_a_wrong_character_map(
+        self, parser, tmp_path, font, codes, expected
+    ):
+        end = 77 + 6 * len(codes)
+        runs = [Run(72, 700, "a"), Run(77, 700, codes, font=font), Run(end, 700, "b")]
+        text = _all_text(parser.parse(create_runs_pdf(tmp_path / "m.pdf", [runs + _BODY]))[1])
+        assert expected in text
+
+    def test_unreadable_name_is_not_read_as_the_key_at_its_code(self):
+        standard = {58: ":", 97: "a", 98: "b", 99: "c"}
+        oblique = {97: "H11005", 98: "H99999", 99: "H9251"}
+        fixes = glyph_fixes("ABCDEF+MathematicalPiOneOblique", oblique, standard)
+        assert fixes == {97: "=", 98: "", 99: "α"}
+        assert glyph_fixes("ABCDEF+ProgressivePi", {58: "G12"}, {58: ":"}) == {}
+        # A readable name still stands for its key.
+        assert glyph_fixes("ABCDEF+ProgressivePi", {2: "colon"}, {}) == {2: "→"}
+
+    def test_undecodable_glyph_name_still_takes_up_its_code(self):
+        differences = [1, LIT(b"\xff\xfe"), LIT("H11005"), LIT("H9260")]
+        names = glyph_names({"Encoding": {"Differences": differences}})
+        assert names == {2: "H11005", 3: "H9260"}
+
+    def test_cid_symbol_font_keeps_its_placeholder(self):
+        # A CID font's 176 is a glyph index, not a Symbol code.
+        resources = GlyphNameResourceManager()
+        spec = {"Subtype": LIT("CIDFontType2"), "BaseFont": LIT("ABCDEF+Symbol")}
+        font = resources.get_font(None, spec)
+        device = GlyphAwareAggregator(resources, LAParams())
+        assert device.handle_undefined_char(font, 176) == "(cid:176)"
+
+    def test_table_holds_the_glyphs_seen_in_print(self):
+        assert len(MATH_PI_GLYPHS) == 87
+        assert MATH_PI_GLYPHS["H11601"] == "∼"
         assert MATH_PI_GLYPHS["H11005"] == "="
         assert MATH_PI_GLYPHS["H9271"] == "υ"
         assert MATH_PI_GLYPHS["H11088"] == "⩽"

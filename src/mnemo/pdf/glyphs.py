@@ -1,15 +1,18 @@
-"""Recover Adobe Mathematical Pi glyphs that pdfminer leaves as (cid:N)."""
+"""Recover symbol-font glyphs that pdfminer leaves as (cid:N) or reads as another character."""
 
 from __future__ import annotations
 
 import logging
+import re
 import weakref
 from collections.abc import Mapping
 from typing import Any
 
+from pdfminer.cmapdb import UnicodeMap
 from pdfminer.converter import PDFPageAggregator
+from pdfminer.encodingdb import name2unicode
 from pdfminer.layout import LAParams
-from pdfminer.pdffont import PDFFont
+from pdfminer.pdffont import PDFFont, PDFSimpleFont
 from pdfminer.pdfinterp import PDFResourceManager
 from pdfminer.pdftypes import resolve1
 from pdfminer.psparser import PSLiteral
@@ -45,6 +48,7 @@ MATH_PI_GLYPHS: dict[str, str] = {
     "H11543": "°",
     "H11546": "−",
     "H11554": "⋅",
+    "H11601": "∼",
     "H11612": "∇",
     "H17006": "▽",
     "H17018": "⊙",
@@ -110,6 +114,43 @@ MATH_PI_GLYPHS: dict[str, str] = {
     "H20909": "⟩",
 }
 
+# Fonts whose glyphs are named for the key that types them. Only glyphs seen in print are
+# listed; any other key keeps its own reading.
+KEYED_GLYPHS: dict[str, dict[str, str]] = {
+    "MathematicalPiOneOblique": {
+        "a": "α",
+        "b": "β",
+        "c": "ψ",
+        "f": "ϕ",
+        "m": "μ",
+        "r": "ρ",
+        "u": "θ",
+        "v": "ω",
+        "z": "ζ",
+    },
+    "ProgressivePi": {
+        "!": "–",  # single chemical bond
+        '"': "=",  # double chemical bond
+        "#": "≡",
+        "&": "|",
+        ":": "→",
+        "M": "⇆",
+        "N": "⇄",
+        "b": "↓",
+        "c": "↑",
+        "p": "↓",
+        "q": "↑",
+        "s": "|",
+    },
+    "Times-PhoneticIPA": {"gcursive": "g"},
+}
+
+# Codes of the standard Symbol font that pdfminer, reading it as Latin text, can't decode.
+_SYMBOL_CODES = {176: "°"}
+
+# Math Pi's own glyph names; a name such as "Delta" or "space" reads correctly already.
+_NUMBERED_NAME = re.compile(r"H\d+")
+
 
 def is_math_pi(base_font: str) -> bool:
     return "MathematicalPi" in base_font
@@ -129,32 +170,76 @@ def glyph_names(spec: Mapping[str, Any]) -> dict[int, str]:
         item = resolve1(item)
         if isinstance(item, int):
             code = item
-        elif isinstance(item, PSLiteral) and isinstance(item.name, str):
-            names[code] = item.name
+        elif isinstance(item, PSLiteral):
+            # pdfminer leaves a name it can't decode as bytes; it still takes up its code.
+            if isinstance(item.name, str):
+                names[code] = item.name
             code += 1
     return names
 
 
+def glyph_fixes(
+    base_font: str, names: Mapping[int, str], encoding: Mapping[int, str]
+) -> dict[int, str]:
+    """Code -> character wherever the glyph's identity should overrule the font's own maps."""
+    fixes: dict[int, str] = {}
+    if is_math_pi(base_font):
+        for code, name in names.items():
+            if _NUMBERED_NAME.fullmatch(name):
+                fixes[code] = MATH_PI_GLYPHS.get(name, "")
+                if not fixes[code]:
+                    logger.debug("no character for Mathematical Pi glyph %r", name)
+    keyed = KEYED_GLYPHS.get(base_font.rpartition("+")[2], {})
+    for code in names.keys() | encoding.keys() if keyed else ():
+        # A subset may leave its codes unnamed, so fall back to the key the code types.
+        named = names.get(code)
+        key = encoding.get(code, "") if named is None else _typed_key(named)
+        char = keyed.get(named or "") or keyed.get(key)
+        if char:
+            fixes[code] = char
+    return fixes
+
+
+def _typed_key(name: str) -> str:
+    """The character a standard glyph name stands for ("colon" is ":"), or "" for any other."""
+    try:
+        return name2unicode(name)
+    except (KeyError, ValueError):
+        return ""
+
+
 class GlyphNameResourceManager(PDFResourceManager):
-    """Remembers each font's base name and /Differences, which pdfminer discards."""
+    """Corrects each font's character map from its glyph names, and remembers its base name."""
 
     def __init__(self, caching: bool = True) -> None:
         super().__init__(caching=caching)
         # Weak, so an uncached font (no objid, or caching off) isn't pinned for the whole parse.
-        self._glyphs: weakref.WeakKeyDictionary[PDFFont, tuple[str, dict[int, str]]] = (
-            weakref.WeakKeyDictionary()
-        )
+        self._base_fonts: weakref.WeakKeyDictionary[PDFFont, str] = weakref.WeakKeyDictionary()
 
     def get_font(self, objid: object, spec: Mapping[str, object]) -> PDFFont:
         font = super().get_font(objid, spec)
-        if font not in self._glyphs:
+        if font not in self._base_fonts:
             base = resolve1(spec.get("BaseFont"))
-            base_name = base.name if isinstance(base, PSLiteral) else ""
-            self._glyphs[font] = (str(base_name), glyph_names(spec))
+            base_font = str(base.name) if isinstance(base, PSLiteral) else ""
+            self._base_fonts[font] = base_font
+            if isinstance(font, PDFSimpleFont):
+                self._correct(font, base_font, spec)
         return font
 
-    def names_for(self, font: PDFFont) -> tuple[str, dict[int, str]]:
-        return self._glyphs.get(font, ("", {}))
+    @staticmethod
+    def _correct(font: PDFSimpleFont, base_font: str, spec: Mapping[str, object]) -> None:
+        fixes = glyph_fixes(base_font, glyph_names(spec), font.cid2unicode)
+        if not fixes:
+            return
+        # pdfminer reads ToUnicode first. Some of these fonts carry one that says "5" for "=".
+        corrected = UnicodeMap()
+        if font.unicode_map:
+            corrected.cid2unichr.update(font.unicode_map.cid2unichr)
+        corrected.cid2unichr.update(fixes)
+        font.unicode_map = corrected
+
+    def base_font(self, font: PDFFont) -> str:
+        return self._base_fonts.get(font, "")
 
 
 class GlyphAwareAggregator(PDFPageAggregator):
@@ -163,11 +248,12 @@ class GlyphAwareAggregator(PDFPageAggregator):
         self._glyph_rsrcmgr = rsrcmgr
 
     def handle_undefined_char(self, font: PDFFont, cid: int) -> str:
-        base_font, names = self._glyph_rsrcmgr.names_for(font)
-        if not is_math_pi(base_font):
-            return super().handle_undefined_char(font, cid)
-        name = names.get(cid, "")
-        char = MATH_PI_GLYPHS.get(name, "")
-        if not char:
-            logger.debug("dropped Mathematical Pi glyph %r (code %d)", name, cid)
-        return char
+        # A Math Pi code with no glyph name can't be identified, so it is dropped.
+        base_font = self._glyph_rsrcmgr.base_font(font)
+        if is_math_pi(base_font):
+            logger.debug("dropped unnamed Mathematical Pi code %d", cid)
+            return ""
+        symbol = isinstance(font, PDFSimpleFont) and base_font.rpartition("+")[2] == "Symbol"
+        if symbol and cid in _SYMBOL_CODES:
+            return _SYMBOL_CODES[cid]
+        return super().handle_undefined_char(font, cid)

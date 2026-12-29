@@ -377,9 +377,10 @@ class Run:
     size: float = 10
 
 
-def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
+def _pi_font(base_font: bytes, differences: bytes | None, to_unicode: int | None = None) -> bytes:
     encoding = b" /Encoding << /Differences [%s] >>" % differences if differences else b""
-    widths = b" /FirstChar 1 /LastChar 8 /Widths [" + b" ".join([b"600"] * 8) + b"]"
+    widths = b" /FirstChar 1 /LastChar 126 /Widths [" + b" ".join([b"600"] * 126) + b"]"
+    cmap = b" /ToUnicode %d 0 R" % to_unicode if to_unicode else b""
     # pdfminer names each glyph's font from its descriptor, as an embedded font has one.
     descriptor = (
         b" /FontDescriptor << /Type /FontDescriptor /FontName /%s /Flags 4"
@@ -390,10 +391,14 @@ def _pi_font(base_font: bytes, differences: bytes | None) -> bytes:
         + base_font
         + widths
         + encoding
+        + cmap
         + descriptor
         + b" >>"
     )
 
+
+# Object id of the one ToUnicode stream, right after the fonts.
+_TO_UNICODE_ID = 14
 
 _RUN_FONTS = [
     b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
@@ -407,7 +412,20 @@ _RUN_FONTS = [
     b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol"
     b" /Encoding << /Differences [126 /similar 163 /lessequal 174 /arrowright 180 /multiply"
     b" 182 /partialdiff 186 /equivalence 187 /approxequal 217 /logicaland] >> >>",
+    # F6-F10: fonts whose own maps name the wrong characters, except F9's, which is right.
+    _pi_font(b"AAAAAA+MathematicalPi-One", b"1 /H11005 /H9260 /H99999 /space", _TO_UNICODE_ID),
+    _pi_font(b"BBBBBB+MathematicalPiOneOblique", b"1 /r /Q"),
+    _pi_font(b"CCCCCC+ProgressivePi", None),
+    _pi_font(b"DDDDDD+MathematicalPiLTStd", b"5 /Delta", _TO_UNICODE_ID),
+    _pi_font(b"EEEEEE+Times-PhoneticIPA", b"6 /gcursive", _TO_UNICODE_ID),
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
 ]
+_TO_UNICODE = (
+    b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+    b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+    b"6 beginbfchar <01> <0035> <02> <0021> <03> <0037> <04> <0020> <05> <2206> <06> <01F1>"
+    b" endbfchar\nendcmap end end\n"
+)
 
 
 def create_runs_pdf(
@@ -415,14 +433,14 @@ def create_runs_pdf(
     pages: list[list[Run]],
     outline: list[tuple[str, int, float]] | None = None,
 ) -> Path:
-    """Place text runs at exact coordinates in fonts F1-F5, with an optional flat outline.
+    """Place text runs at exact coordinates in fonts F1-F11, with an optional flat outline.
 
     Outline tuples are (title, page index, top y). Object layout: 1 catalog,
-    2 pages, 3-7 fonts, then a page and its content stream per page, then outlines.
+    2 pages, 3-13 fonts, 14 ToUnicode, then a page and its content stream per page, then outlines.
     """
     outline = outline or []
-    page_ids = [8 + 2 * i for i in range(len(pages))]
-    outline_root = 8 + 2 * len(pages)
+    page_ids = [15 + 2 * i for i in range(len(pages))]
+    outline_root = 15 + 2 * len(pages)
     resources = b" /Resources << /Font << " + b" ".join(
         b"/F%d %d 0 R" % (i + 1, i + 3) for i in range(len(_RUN_FONTS))
     )
@@ -434,6 +452,7 @@ def create_runs_pdf(
         b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % i for i in page_ids) + b"]"
         b" /Count %d >>" % len(pages),
         *_RUN_FONTS,
+        _stream(_TO_UNICODE),
     ]
     for page_id, runs in zip(page_ids, pages, strict=True):
         content = b"".join(

@@ -45,8 +45,9 @@ def test_subtraction():
   blocks never split across chunks, so a listing arrives whole.
 - **PDF** — born-digital PDFs, sectioned by their bookmark outline, with
   monospace blocks kept whole as code and running headers, footers and
-  watermarks dropped. Symbols from Mathematical Pi fonts are recovered; other
-  fonts keep the extractor's `(cid:N)` placeholders. Displayed equations stay
+  watermarks dropped. Symbols from Mathematical Pi and a few other symbol fonts
+  are recovered, even where the PDF maps them to the wrong character; an
+  unreadable glyph in any other font stays a `(cid:N)` placeholder. Displayed equations stay
   together as math blocks, with fractions and superscripts flattened to one
   line. No OCR: a scan without a text layer is rejected, and tables inside a
   PDF are indexed as plain text.
@@ -164,6 +165,8 @@ rm -rf ~/.mnemo/chroma && mnemo reindex
 - **5.7.0** extracts figures from every EPUB; see [Figures](#figures). Books
   gain figure chunks at their next `mnemo reindex`. On illustrated books saved
   outlines go stale, and so do reading positions whose last chunk changed.
+- **5.9.1** fixes PDF symbols read as other characters (`5` for `=`, `!` for
+  `κ`, `:` for `→`). PDFs already indexed need `mnemo reindex --book ID`.
 
 ## CLI
 
