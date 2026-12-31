@@ -10,8 +10,7 @@ from bs4 import BeautifulSoup, Tag
 from mnemo.chunking.chunker import Chunker
 from mnemo.epub import EPUBParser
 from mnemo.epub._classify import _is_math
-from mnemo.epub._extract import _table_to_text
-from mnemo.epub.content import _extract_math
+from mnemo.epub._extract import _extract_math, _table_to_text
 from mnemo.epub.metadata import extract_metadata, normalize_isbn, normalize_isbn_lenient
 from mnemo.models import Book, ContentType
 from mnemo.parsing.models import ContentBlock

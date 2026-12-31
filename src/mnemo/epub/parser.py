@@ -7,20 +7,16 @@ to produce structured data from EPUB files.
 from __future__ import annotations
 
 import logging
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
+from bs4 import BeautifulSoup, Tag
 from ebooklib import epub
 
-# EPUB content is XHTML but lxml HTML parser handles real-world EPUBs better
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-
-from mnemo.epub.content import extract_content, file_sections  # noqa: E402
-from mnemo.epub.metadata import extract_metadata  # noqa: E402
-from mnemo.models import Book  # noqa: E402
-from mnemo.parsing.models import ContentBlock  # noqa: E402
+from mnemo.epub._extract import extract_content, file_sections
+from mnemo.epub.metadata import extract_metadata
+from mnemo.models import Book
+from mnemo.parsing.models import ContentBlock
 
 if TYPE_CHECKING:
     from ebooklib.epub import EpubBook

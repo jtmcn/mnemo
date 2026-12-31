@@ -57,9 +57,9 @@ def test_subtraction():
 - **Degrades honestly** — with no embedding endpoint configured, books still
   index and search falls back to keyword-only. A *configured* endpoint that
   fails raises instead of silently returning worse results.
-- **16 MCP tools** — search, section outlines, contiguous chunk reads, add /
+- **19 MCP tools** — search, section outlines, contiguous chunk reads, add /
   remove / reindex, metadata edits, enrichment from Google Books and Open
-  Library, and stored book summaries with reading positions.
+  Library, stored book summaries with reading positions, and EPUB figures.
 - **Book summaries** — a Claude Code plugin with skills for spoiler-safe fiction
   recaps, non-fiction outlines and reference maps, saved in mnemo as you read.
 - **Collections** — group related books (`--collection "ERCOT Nodal Protocols"`)
@@ -222,10 +222,11 @@ For Claude Desktop, add it to `claude_desktop_config.json` (on macOS,
 }
 ```
 
-The server exposes sixteen tools: `search_books`, `get_book_structure`,
+The server exposes nineteen tools: `search_books`, `get_book_structure`,
 `get_book_chunks`, `list_available_books`, `get_book_info`, `add_book`,
-`remove_book`, `reindex_all_books`, `update_book_metadata`, `enrich_book`, and
-the summary tools `save_section_summary`, `save_book_overview`, `get_summaries`,
+`remove_book`, `reindex_all_books`, `update_book_metadata`, `enrich_book`, the
+figure tools `list_figures`, `get_figure`, `save_figure_transcription`, and the
+summary tools `save_section_summary`, `save_book_overview`, `get_summaries`,
 `set_reading_position`, `list_reading`, `delete_summaries`.
 
 ### One host for every device
@@ -399,7 +400,7 @@ database, so they are backed up.
 
 ## Data
 
-Created on first run, not currently configurable:
+Created when first needed, not currently configurable:
 
 | Path | Contents |
 | --- | --- |

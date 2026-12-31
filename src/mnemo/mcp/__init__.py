@@ -1,7 +1,7 @@
 """MCP server for Claude integration.
 
 Exposes book search functionality via Model Context Protocol.
-Run with: python -m mnemo.mcp.server
+Run with: python -m mnemo.mcp
 """
 
 from typing import Any

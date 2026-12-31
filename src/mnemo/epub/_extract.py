@@ -6,14 +6,13 @@ import itertools
 import logging
 import posixpath
 import re
-import warnings
 from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
+from bs4 import BeautifulSoup, Tag
 from bs4.element import CData, NavigableString
 from PIL import Image
 
@@ -32,9 +31,6 @@ from mnemo.figures.credit import CREDIT_RE
 from mnemo.figures.text import placeholder_text
 from mnemo.models import ContentType
 from mnemo.parsing.models import ContentBlock, FigureImage
-
-# EPUB content is XHTML but lxml HTML parser handles real-world EPUBs better
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

@@ -8,7 +8,7 @@
     {
       "name": "mnemo",
       "source": "./plugin",
-      "description": "Summarize fiction, outline non-fiction and map reference books, kept in mnemo as you read."
+      "description": "Summarize fiction, outline non-fiction, map reference books, and transcribe EPUB figures, kept in mnemo as you read."
     }
   ]
 }

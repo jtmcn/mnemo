@@ -301,28 +301,17 @@ def remove_book(
     # Delete from SQLite
     init_db(db_path)
     conn = get_connection(db_path)
-    book_repo = BookRepository(conn)
-
-    result = book_repo.delete(book_id, commit=False)
-    SummaryRepository(conn).delete_book(book_id, commit=False)
-    conn.commit()
-    conn.close()
+    try:
+        result = BookRepository(conn).delete(book_id, commit=False)
+        SummaryRepository(conn).delete_book(book_id, commit=False)
+        conn.commit()
+    finally:
+        conn.close()
 
     try:
         remove_images(book_id, None, db_path)
     except OSError as e:
         logger.warning("Removing cached figures failed for %s: %s", book_id, e)
 
-    # Delete vectors (if any)
-    try:
-        from mnemo.vectors import VectorConfig
-        from mnemo.vectors.backend import open_store
-
-        vector_config = VectorConfig(persist_path=chroma_path)
-        store = open_store(vector_config)
-        store.delete_by_book(book_id)
-        store.close()
-    except ImportError:
-        pass  # Vectors module not available
-
+    _delete_vectors({book_id}, chroma_path)
     return result
