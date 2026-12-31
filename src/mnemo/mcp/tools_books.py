@@ -194,7 +194,8 @@ def _reindex_all_books_impl(search_service: SearchService | None = None) -> str:
             search_service.invalidate_cache()
 
         headline = ", ".join(text for _, text in report.summary())
-        lines = [f"Reindex complete: {headline}\n"]
+        outcome = "complete" if report.ok else "incomplete"
+        lines = [f"Reindex {outcome}: {headline}\n"]
         labels = {"merged": "merged", "skipped": "skipped", "failed": "FAILED"}
         for r in report.rows:
             entry = f"- **{r.title}** (`{r.book_id}`): "
@@ -373,6 +374,7 @@ async def reindex_all_books(
     This is a long-running operation (may take several minutes).
 
     Returns a summary of results per book (success/skipped/failed counts and details),
+    headed "Reindex incomplete" if any book failed or lost its embeddings,
     or an error message starting with "Error:".
     """
     await ctx.report_progress(0, message="Reindexing all books...")

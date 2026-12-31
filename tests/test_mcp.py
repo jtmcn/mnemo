@@ -2599,7 +2599,7 @@ class TestReindexAllBooks:
             result = _reindex_all_books_impl()
 
         assert result == (
-            "Reindex complete: 1 succeeded, 1 without embeddings, 1 merged, 1 skipped, "
+            "Reindex incomplete: 1 succeeded, 1 without embeddings, 1 merged, 1 skipped, "
             "1 failed\n\n"
             "- **A** (`aaa111`): 5 chunks\n"
             "- **B** (`bbb222`): 4 chunks, no embeddings — rate limited\n"
@@ -2607,6 +2607,23 @@ class TestReindexAllBooks:
             "- **D** (`ddd444`): skipped — EPUB file not found\n"
             "- **E** (`eee555`): FAILED — parse error"
         )
+
+    @pytest.mark.parametrize(
+        ("status", "headline"),
+        [
+            ("success", "Reindex complete: "),
+            ("merged", "Reindex complete: "),
+            ("skipped", "Reindex complete: "),
+            ("partial", "Reindex incomplete: "),
+            ("failed", "Reindex incomplete: "),
+        ],
+    )
+    def test_reindex_headline_follows_report_ok(self, status, headline):
+        from mnemo.mcp.tools_books import _reindex_all_books_impl
+
+        report = ReindexReport((ReindexRow("aaa111", "A", status, 0, "why"),))
+        with patch("mnemo.services.book_service.reindex", return_value=report):
+            assert _reindex_all_books_impl().startswith(headline)
 
     def test_reindex_invalidates_search_cache(self):
         """Reindex clears the search service cache."""
