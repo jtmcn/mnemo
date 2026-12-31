@@ -400,7 +400,7 @@ database, so they are backed up.
 
 ## Data
 
-Created on first run, not currently configurable:
+Created when first needed, not currently configurable:
 
 | Path | Contents |
 | --- | --- |

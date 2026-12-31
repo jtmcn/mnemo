@@ -84,7 +84,3 @@ def run(http_settings: "HttpSettings | None" = None) -> None:
     host, port = http_settings.host, http_settings.port
     logger.info("Serving MCP over HTTP on %s:%s%s", host, port, MCP_PATH)
     mcp.run(transport="http", host=host, port=port, show_banner=False, **http_kwargs())
-
-
-if __name__ == "__main__":
-    run()

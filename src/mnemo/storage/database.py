@@ -196,7 +196,7 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
 
     Note:
         Caller is responsible for closing the connection. A plain ``with``
-        only commits; wrap it in ``contextlib.closing`` to close it.
+        only commits or rolls back; wrap it in ``contextlib.closing`` to close it.
     """
     if db_path is None:
         db_path = get_db_path()

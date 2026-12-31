@@ -327,10 +327,10 @@ def list_books(
 def export(
     output: Annotated[
         Path,
-        typer.Argument(help="Output file path (one EPUB path per line)"),
+        typer.Argument(help="Output file path (one book path per line)"),
     ] = Path("book-paths.txt"),
 ) -> None:
-    """Export EPUB paths for all indexed books.
+    """Export file paths for all indexed books.
 
     Writes one path per line, suitable for re-importing with:
         mnemo add (cat book-paths.txt)

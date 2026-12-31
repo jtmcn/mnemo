@@ -123,7 +123,7 @@ class TestHelp:
         """Export command help shows path info."""
         result = runner.invoke(app, ["export", "--help"])
         assert result.exit_code == 0
-        assert "EPUB" in result.stdout
+        assert "file paths" in result.stdout
 
 
 class TestList:

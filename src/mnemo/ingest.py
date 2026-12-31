@@ -313,16 +313,5 @@ def remove_book(
     except OSError as e:
         logger.warning("Removing cached figures failed for %s: %s", book_id, e)
 
-    # Delete vectors (if any)
-    try:
-        from mnemo.vectors import VectorConfig
-        from mnemo.vectors.backend import open_store
-
-        vector_config = VectorConfig(persist_path=chroma_path)
-        store = open_store(vector_config)
-        store.delete_by_book(book_id)
-        store.close()
-    except ImportError:
-        pass  # Vectors module not available
-
+    _delete_vectors({book_id}, chroma_path)
     return result

@@ -6,11 +6,6 @@ Main exports:
 - embed_book: Generate embeddings for an already-stored book
 - remove_book: Remove a book and all associated data
 - Book, Chunk, ContentType: Core data models
-- BookRepository, ChunkRepository: Storage layer
-- EPUBParser: EPUB parsing
-- Chunker: Smart chunking
-- Embedder: Embedding generation
-- VectorStore: Vector storage
 """
 
 from mnemo.ingest import embed_book, remove_book
