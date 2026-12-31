@@ -1542,7 +1542,7 @@ wheels = [
 
 [[package]]
 name = "mnemo"
-version = "5.9.1"
+version = "5.9.2"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

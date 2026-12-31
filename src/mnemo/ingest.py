@@ -301,12 +301,12 @@ def remove_book(
     # Delete from SQLite
     init_db(db_path)
     conn = get_connection(db_path)
-    book_repo = BookRepository(conn)
-
-    result = book_repo.delete(book_id, commit=False)
-    SummaryRepository(conn).delete_book(book_id, commit=False)
-    conn.commit()
-    conn.close()
+    try:
+        result = BookRepository(conn).delete(book_id, commit=False)
+        SummaryRepository(conn).delete_book(book_id, commit=False)
+        conn.commit()
+    finally:
+        conn.close()
 
     try:
         remove_images(book_id, None, db_path)

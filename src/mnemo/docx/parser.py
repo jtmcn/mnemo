@@ -54,8 +54,6 @@ class DocxParser:
             to disable amendment detection entirely.
     """
 
-    SUPPORTED_EXTENSIONS = {".docx"}
-
     def __init__(
         self,
         amendment_patterns: list[re.Pattern[str]] | None = None,

@@ -109,8 +109,6 @@ class PdfParser:
     layer is rejected.
     """
 
-    SUPPORTED_EXTENSIONS = {".pdf"}
-
     def parse(self, file_path: Path | str) -> tuple[Book, list[ContentBlock]]:
         """Parse a PDF file into Book metadata and ContentBlocks.
 
