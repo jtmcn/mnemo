@@ -28,4 +28,5 @@ htmlcov/
 
 # Worktrees
 .worktrees/
+.claude/worktrees/
 .superpowers/
