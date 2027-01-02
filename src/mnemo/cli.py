@@ -25,6 +25,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
+from typer.core import TyperGroup
 
 from mnemo import __version__
 
@@ -39,8 +40,27 @@ def version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+class _LibraryGroup(TyperGroup):
+    """Reports a library from a newer mnemo as an error, whichever command opened it."""
+
+    def invoke(self, ctx: Any) -> Any:
+        from mnemo.storage import SchemaTooNewError
+
+        # Read first: invoking the subcommand consumes the arguments.
+        json_output = "--json" in [*ctx._protected_args, *ctx.args]
+        try:
+            return super().invoke(ctx)
+        except SchemaTooNewError as e:
+            if json_output:
+                _emit_error(str(e), json_output)
+            else:
+                err_console.print(f"[red]Error: {escape(str(e))}[/red]")
+            raise typer.Exit(1) from e
+
+
 app = typer.Typer(
     name="mnemo",
+    cls=_LibraryGroup,
     help="Personal technical book library with semantic search via MCP",
     no_args_is_help=True,
     pretty_exceptions_show_locals=False,
@@ -610,8 +630,13 @@ def migrate_cosine(
     """
     import chromadb
 
+    from mnemo.storage import get_connection, get_db_path
     from mnemo.vectors.config import VectorConfig
     from mnemo.vectors.migrate import migrate_to_cosine
+
+    # Opened only to refuse a library from a newer mnemo.
+    if get_db_path().exists():
+        get_connection().close()
 
     try:
         # Resolve ChromaDB path
@@ -733,17 +758,17 @@ def restore(
 
     Recreates the SQLite database and ChromaDB vector collection from
     a backup created with 'mnemo backup'. Use --force to overwrite an
-    existing library.
+    existing library. The backup is checked first, so a damaged one leaves
+    the existing library as it was.
     """
     import chromadb
 
-    from mnemo.backup import restore_backup
+    from mnemo.backup import VectorRestoreError, restore_backup
     from mnemo.storage import get_db_path
     from mnemo.vectors.config import VectorConfig
 
     db_path = get_db_path()
     config = VectorConfig()
-    chroma_client = chromadb.PersistentClient(path=str(config.get_persist_path()))
 
     try:
         with Progress(
@@ -757,7 +782,7 @@ def restore(
             manifest = restore_backup(
                 archive,
                 db_path,
-                chroma_client,
+                lambda: chromadb.PersistentClient(path=str(config.get_persist_path())),
                 force=force,
                 collection_name=config.collection_name,
             )
@@ -767,10 +792,13 @@ def restore(
         else:
             console.print(
                 f"[green]Restore complete:[/green] {escape(str(archive))}\n"
-                f"  Books: {manifest['book_count']}, "
-                f"Vectors: {manifest['vector_count']}, "
-                f"Schema: v{manifest['schema_version']}"
+                f"  Books: {manifest.get('book_count', '?')}, "
+                f"Vectors: {manifest.get('vector_count', '?')}, "
+                f"Schema: v{manifest.get('schema_version', '?')}\n"
+                "Restart any running `mnemo serve`, which still has the old vectors."
             )
+            for note in manifest.get("notes", []):
+                console.print(f"[yellow]{escape(note)}[/yellow]")
 
     except FileExistsError as e:
         if json_output:
@@ -778,6 +806,12 @@ def restore(
         else:
             console.print(f"[red]Error: {escape(str(e))}[/red]")
             console.print("[yellow]Use --force to overwrite existing data.[/yellow]")
+        raise typer.Exit(1) from e
+    except VectorRestoreError as e:
+        if json_output:
+            _emit_error(str(e), True, {"books_restored": True, "vectors_restored": False})
+        else:
+            console.print(f"[red]Restore incomplete: {escape(str(e))}[/red]")
         raise typer.Exit(1) from e
     except (ValueError, Exception) as e:
         if json_output:

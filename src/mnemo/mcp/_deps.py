@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import sqlite3
 
+from fastmcp.exceptions import ToolError
+
 from mnemo.search import SearchService
 from mnemo.storage import (
     BookRepository,
     ChunkRepository,
+    SchemaTooNewError,
     SummaryRepository,
     get_connection,
     init_db,
@@ -29,8 +32,12 @@ def _connection() -> sqlite3.Connection:
     global _db_connection
     if _db_connection is None:
         db_path = get_db_path()
-        init_db(db_path)
-        _db_connection = get_connection(db_path)
+        try:
+            init_db(db_path)
+            _db_connection = get_connection(db_path)
+        except SchemaTooNewError as e:
+            # A ToolError reaches the client as written, without a logged traceback.
+            raise ToolError(f"Error: {e}") from e
     return _db_connection
 
 
