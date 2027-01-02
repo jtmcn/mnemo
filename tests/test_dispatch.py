@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from mnemo.parsing.dispatch import SUPPORTED_FORMATS, parse_book
-from tests.fixtures.docx_factory import create_test_docx
 from tests.fixtures.epub_factory import create_test_epub
 from tests.fixtures.pdf_factory import Para, create_test_pdf
 
@@ -23,12 +22,6 @@ class TestParseBook:
         )
         book, blocks = parse_book(epub_path)
         assert book.title == "Dispatch Test"
-        assert len(blocks) > 0
-
-    def test_routes_docx(self, tmp_path: Path) -> None:
-        docx_path = create_test_docx(tmp_path / "test.docx")
-        book, blocks = parse_book(docx_path)
-        assert book.title == "Test DOCX Book"
         assert len(blocks) > 0
 
     def test_routes_pdf(self, tmp_path: Path) -> None:
@@ -75,5 +68,4 @@ class TestParseBook:
             parse_book(Path("/nonexistent/file.epub"))
 
     def test_supported_formats_set(self) -> None:
-        assert ".epub" in SUPPORTED_FORMATS
-        assert ".docx" in SUPPORTED_FORMATS
+        assert {".epub", ".pdf"} == SUPPORTED_FORMATS

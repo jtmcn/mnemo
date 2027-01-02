@@ -81,7 +81,9 @@ pre-composed `message`, plus the counts and headline wording front ends show.
   one stops the run, since storing deletes a Book's old vectors first.
 - **`merged`** — its file is now byte-identical to another entry's, so it was
   folded into that one.
-- **`skipped`** — left alone: no source file, or the run already stopped.
+- **`skipped`** — left alone: a DOCX book (support ended in 6.0.0, so this is
+  the reason given even when its file is missing too), no source file, or the
+  run already stopped.
 - **`failed`** — could not be re-read; the existing Book is untouched.
 
 A run is *ok* unless a row is `partial` or `failed`.

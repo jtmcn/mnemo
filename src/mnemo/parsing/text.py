@@ -41,7 +41,7 @@ def expand_ligatures(text: str) -> str:
 
 
 def is_monospace_font(name: str) -> bool:
-    """Guess from a font name (Word style or embedded PDF font) whether it is monospace."""
+    """Guess from a font name (as embedded in a PDF) whether it is monospace."""
     normalized = re.sub(r"[^a-z]", "", name.split("+")[-1].lower())
     return any(hint in normalized for hint in _MONOSPACE_FONT_HINTS)
 

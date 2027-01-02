@@ -17,7 +17,6 @@ from mnemo.storage import (
     init_db,
 )
 from mnemo.storage.summaries import new_position, new_section_summary
-from tests.fixtures.docx_factory import create_test_docx
 from tests.fixtures.pdf_factory import create_test_pdf
 
 SAMPLE = Path("tests/fixtures/sample.epub")
@@ -42,9 +41,8 @@ def _books(db: Path) -> list[tuple[str, str]]:
     [
         lambda d: SAMPLE,
         lambda d: create_test_pdf(d / "book.pdf"),
-        lambda d: create_test_docx(d / "book.docx"),
     ],
-    ids=["epub", "pdf", "docx"],
+    ids=["epub", "pdf"],
 )
 def test_hash_file_matches_the_parsers_file_hash(tmp_path: Path, make):
     path = make(tmp_path)

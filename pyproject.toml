@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mnemo"
-version = "5.9.6"
+version = "6.0.0"
 description = "Personal technical book library with semantic search via MCP"
 readme = "README.md"
 requires-python = ">=3.13.4,<3.15"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Joel" }
 ]
-keywords = ["epub", "docx", "pdf", "ebook", "semantic-search", "mcp", "embeddings"]
+keywords = ["epub", "pdf", "ebook", "semantic-search", "mcp", "embeddings"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3.13",
@@ -36,7 +36,6 @@ dependencies = [
     "isbnlib>=3.10",
     "typer>=0.35",
     "rich>=15.0",
-    "python-docx>=1.2",
     "pdfminer-six>=20260107",
     "pillow>=13.0",
 ]

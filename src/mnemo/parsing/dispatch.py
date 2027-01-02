@@ -8,7 +8,15 @@ from pathlib import Path
 from mnemo.models import Book
 from mnemo.parsing.models import ContentBlock
 
-SUPPORTED_FORMATS = {".epub", ".docx", ".pdf"}
+SUPPORTED_FORMATS = {".epub", ".pdf"}
+
+DOCX_ENDED = "DOCX support ended in 6.0.0"
+DOCX_REJECTED = f"{DOCX_ENDED}. Convert the file to EPUB and add that instead."
+
+
+def is_docx(file_path: Path | str) -> bool:
+    """Whether the path names a DOCX file, which older versions could store."""
+    return Path(file_path).suffix.lower() == ".docx"
 
 
 def hash_file(file_path: Path | str) -> str:
@@ -37,7 +45,7 @@ def parse_book(file_path: Path | str) -> tuple[Book, list[ContentBlock]]:
     Routes to the correct parser based on file extension.
 
     Args:
-        file_path: Path to the book file (.epub, .docx, .pdf)
+        file_path: Path to the book file (.epub, .pdf)
 
     Returns:
         Tuple of (Book metadata, list of ContentBlocks)
@@ -56,14 +64,12 @@ def parse_book(file_path: Path | str) -> tuple[Book, list[ContentBlock]]:
         from mnemo.epub import EPUBParser
 
         book, blocks = EPUBParser().parse(file_path)
-    elif suffix == ".docx":
-        from mnemo.docx import DocxParser
-
-        book, blocks = DocxParser().parse(file_path)
     elif suffix == ".pdf":
         from mnemo.pdf import PdfParser
 
         book, blocks = PdfParser().parse(file_path)
+    elif is_docx(file_path):
+        raise ValueError(DOCX_REJECTED)
     else:
         raise ValueError(
             f"Unsupported file format: {suffix} (supported: {', '.join(sorted(SUPPORTED_FORMATS))})"
