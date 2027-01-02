@@ -23,6 +23,7 @@ from mnemo.search import SearchService
 from mnemo.storage import (
     BookRepository,
     ChunkRepository,
+    SchemaTooNewError,
     SummaryRepository,
     get_connection,
     init_db,
@@ -73,13 +74,16 @@ def _add_book_impl(
         )
 
     policy: DuplicatePolicy = "replace" if force else "skip" if skip_existing else "reject"
-    outcome = intake(
-        Path(file_path),
-        on_duplicate=policy,
-        collection=collection,
-        chunker_config=chunker_config,
-        force_metadata=force_metadata,
-    )
+    try:
+        outcome = intake(
+            Path(file_path),
+            on_duplicate=policy,
+            collection=collection,
+            chunker_config=chunker_config,
+            force_metadata=force_metadata,
+        )
+    except SchemaTooNewError as e:
+        return f"Error: {e}"
 
     if outcome.status in ("added", "replaced"):
         make_search_service().invalidate_cache()

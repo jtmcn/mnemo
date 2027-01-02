@@ -12,12 +12,13 @@ Main exports:
 - FigureRepository: EPUB figures and their saved transcriptions
 """
 
-from mnemo.storage.database import get_connection, get_db_path, init_db
+from mnemo.storage.database import SchemaTooNewError, get_connection, get_db_path, init_db
 from mnemo.storage.figures import Figure, FigureRepository
 from mnemo.storage.repository import BookRepository, ChunkRepository, SectionRange
 from mnemo.storage.summaries import SummaryRepository
 
 __all__ = [
+    "SchemaTooNewError",
     "init_db",
     "get_connection",
     "get_db_path",

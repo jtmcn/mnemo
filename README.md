@@ -129,6 +129,9 @@ rm -rf ~/.mnemo/chroma && mnemo reindex
 
 ## Upgrading
 
+Mnemo won't open a library that a newer version has upgraded. It names both
+schema versions and changes nothing; upgrade mnemo to open it.
+
 - **2.6.0** changes chunk boundaries: headings and tiny code fragments no
   longer stand alone. Run `mnemo reindex` to rebuild existing books.
 - **2.7.0** recognises a book whose file metadata was edited (same content,
@@ -191,6 +194,13 @@ mnemo serve                           # MCP server over STDIO (blocks)
 Every command except `export`, `summary show`, `summary export` and `serve` takes
 `--json`; `mnemo <command> --help` has the full flag list. `mnemo migrate-cosine` moves an older vector collection from
 L2 to cosine distance without re-embedding, and is idempotent.
+
+`mnemo restore` checks the whole archive before it replaces anything, so a
+damaged backup, or one from a newer mnemo, leaves your library as it was. The
+books are then replaced in one step, so an interrupted restore leaves all the old
+ones or all the new ones. If the books are restored but their vectors are not, it
+says so and exits 1; restore again, or run `mnemo reindex`. If the old library is
+too damaged to open, its files are kept as `~/.mnemo/mnemo.db.damaged-*`.
 
 ## Use from Claude
 

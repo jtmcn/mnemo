@@ -17,7 +17,13 @@ from mnemo.mcp._deps import make_book_repo, make_chunk_repo, make_search_service
 from mnemo.mcp.server import mcp
 from mnemo.models import Book
 from mnemo.search import SearchService
-from mnemo.storage import BookRepository, ChunkRepository, get_connection, init_db
+from mnemo.storage import (
+    BookRepository,
+    ChunkRepository,
+    SchemaTooNewError,
+    get_connection,
+    init_db,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -247,8 +253,11 @@ def _enrich_book_impl(book_id: str, apply: bool = False) -> str:
         return "Error: book_id must be a 6-character identifier"
 
     # Get own DB connection (thread safe — not shared with async caller)
-    init_db()
-    conn = get_connection()
+    try:
+        init_db()
+        conn = get_connection()
+    except SchemaTooNewError as e:
+        return f"Error: {e}"
     try:
         book_repo = BookRepository(conn)
         book = book_repo.get(book_id)

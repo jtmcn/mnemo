@@ -8,16 +8,24 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sqlite3
+import subprocess
+import sys
 import tarfile
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
 import chromadb
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
-from mnemo.backup import create_backup, restore_backup
-from mnemo.storage.database import init_db
+import mnemo.backup as backup_module
+from mnemo.backup import VectorRestoreError, create_backup, restore_backup
+from mnemo.cli import app
+from mnemo.storage.database import SchemaTooNewError, init_db
 from mnemo.storage.migrations import LATEST_VERSION
 
 # ---------------------------------------------------------------------------
@@ -427,3 +435,508 @@ class TestNoneMetadataExport:
         assert len(data["metadatas"]) == 2
         assert {"book_id": "x"} in data["metadatas"]
         assert None in data["metadatas"]
+
+
+# ---------------------------------------------------------------------------
+# Restoring over a live library
+# ---------------------------------------------------------------------------
+
+
+def _files(directory: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(directory)): p.read_bytes() for p in directory.rglob("*") if p.is_file()
+    }
+
+
+def _content(directory: Path) -> dict[str, bytes]:
+    """_files without -shm, where readers note their place."""
+    return {name: data for name, data in _files(directory).items() if not name.endswith("-shm")}
+
+
+# Forked children are killed at points spread across one restore's duration.
+_KILL_LOOP = """
+import os, shutil, signal, sqlite3, sys, time
+from contextlib import closing
+from pathlib import Path
+from mnemo.backup import _replace_library
+from mnemo.storage.database import init_db
+
+root = Path(sys.argv[1])
+staged, old, live = root / "staged.db", root / "old.db", root / "live.db"
+
+def fill(conn, name, count):
+    conn.executemany(
+        "INSERT INTO books (id, title, authors, file_hash, structure_source, added_at) "
+        "VALUES (?, ?, '[]', ?, 'toc', 'now')",
+        [(f"{name}{i}", name * 300, f"{name}{i}") for i in range(count)],
+    )
+    conn.commit()
+
+for db in (staged, old):
+    init_db(db)
+with closing(sqlite3.connect(staged)) as conn:
+    fill(conn, "new", 9000)
+writer = sqlite3.connect(old)
+writer.execute("PRAGMA wal_autocheckpoint = 0")
+fill(writer, "old", 2000)  # held open, so these stay in the WAL
+
+def attempt(delay):
+    for suffix in ("-wal", "-shm", ""):
+        Path(f"{live}{suffix}").unlink(missing_ok=True)
+    for suffix in ("", "-wal"):
+        shutil.copyfile(f"{old}{suffix}", f"{live}{suffix}")
+    start = time.monotonic()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            _replace_library(staged, live)
+        finally:
+            os._exit(0)
+    if delay is not None:
+        time.sleep(delay)
+        os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    took = time.monotonic() - start
+    with closing(sqlite3.connect(live)) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        rows = conn.execute("SELECT title, COUNT(*) FROM books GROUP BY title").fetchall()
+    assert rows in ([("old" * 300, 2000)], [("new" * 300, 9000)]), [r[1] for r in rows]
+    print(rows[0][0][:3])
+    return took
+
+took = attempt(None)
+for step in range(12):
+    attempt(took * step / 10)
+"""
+
+
+def _add_book(conn: sqlite3.Connection, book_id: str) -> None:
+    conn.execute(
+        "INSERT INTO books (id, title, authors, file_hash, structure_source, added_at) "
+        "VALUES (?, ?, '[]', ?, 'toc', '2026-01-01T00:00:00Z')",
+        (book_id, f"Title {book_id}", f"hash-{book_id}"),
+    )
+
+
+def _book_ids(db: Path) -> list[str]:
+    with closing(sqlite3.connect(db)) as conn:
+        return [row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")]
+
+
+def _repack(archive: Path, work: Path, edit: Callable[[Path], None]) -> Path:
+    """Copy `archive` with `edit` applied to its unpacked directory."""
+    work.mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        tar.extractall(work, filter="data")
+    edit(work)
+    out = archive.with_name("edited.tar.gz")
+    with tarfile.open(out, "w:gz") as tar:
+        for item in work.iterdir():
+            tar.add(item, arcname=item.name)
+    return out
+
+
+def _edit_json(name: str, **changes: object) -> Callable[[Path], None]:
+    def edit(work: Path) -> None:
+        data = json.loads((work / name).read_text())
+        (work / name).write_text(json.dumps({**data, **changes}))
+
+    return edit
+
+
+def _edit_db(sql: str) -> Callable[[Path], None]:
+    def edit(work: Path) -> None:
+        with closing(sqlite3.connect(work / "mnemo.db")) as conn:
+            conn.executescript(sql)
+
+    return edit
+
+
+def _scribble_db(work: Path) -> None:
+    """Overwrite every page but the first, so the file opens but is damaged."""
+    db = work / "mnemo.db"
+    data = db.read_bytes()
+    db.write_bytes(data[:4096] + b"\xa5" * (len(data) - 4096))
+
+
+BAD_ARCHIVES: dict[str, tuple[Callable[[Path], None], str]] = {
+    "no-manifest": (lambda w: (w / "manifest.json").unlink(), "manifest"),
+    "manifest-not-json": (lambda w: (w / "manifest.json").write_text("{"), "manifest"),
+    "manifest-newer": (_edit_json("manifest.json", schema_version=LATEST_VERSION + 1), "newer"),
+    "no-database": (lambda w: (w / "mnemo.db").unlink(), "mnemo.db"),
+    "empty-database": (lambda w: (w / "mnemo.db").write_bytes(b""), "mnemo.db"),
+    "not-a-database": (lambda w: (w / "mnemo.db").write_bytes(b"junk" * 999), "mnemo.db"),
+    "damaged-database": (_scribble_db, "mnemo.db"),
+    # The manifest still claims a supported version.
+    "database-newer": (
+        _edit_db(f"UPDATE schema_version SET version = {LATEST_VERSION + 1}"),
+        "newer",
+    ),
+    "manifest-not-a-number": (_edit_json("manifest.json", book_count="1"), "book_count"),
+    "version-not-a-number": (
+        _edit_db("UPDATE schema_version SET version = 'x'"),
+        "not a whole number",
+    ),
+    "fewer-books-than-promised": (_edit_db("DELETE FROM books"), "promises 1 books"),
+    "fewer-chunks-than-promised": (
+        _edit_db("DELETE FROM chunks WHERE id = 'chunk-1'"),
+        "promises 3 chunks",
+    ),
+    "no-chunks-table": (_edit_db("DROP TABLE chunks"), "mnemo.db"),
+    "missing-column": (
+        _edit_db("ALTER TABLE books DROP COLUMN publisher"),
+        "lacks books.publisher",
+    ),
+    "no-vectors": (lambda w: (w / "chroma_export.json").unlink(), "chroma_export"),
+    "vectors-not-json": (lambda w: (w / "chroma_export.json").write_text("{"), "chroma_export"),
+    "vectors-fewer-than-ids": (
+        _edit_json("chroma_export.json", embeddings=[[0.1, 0.2]]),
+        "chroma_export",
+    ),
+    "vectors-uneven": (
+        _edit_json("chroma_export.json", embeddings=[[0.1]] * 4 + [[0.1, 0.2]]),
+        "chroma_export",
+    ),
+    "vectors-not-numbers": (
+        _edit_json("chroma_export.json", embeddings=[["a"]] * 5),
+        "chroma_export",
+    ),
+    "vectors-repeat-an-id": (_edit_json("chroma_export.json", ids=["v"] * 5), "chroma_export"),
+    "vectors-miscounted": (_edit_json("manifest.json", vector_count=6), "chroma_export"),
+}
+
+
+@pytest.fixture()
+def archive(populated_library, tmp_path):
+    """A good backup holding the one book abc123."""
+    db_path, chroma_client, _col = populated_library
+    out = tmp_path / "good.tar.gz"
+    create_backup(db_path, chroma_client, out)
+    return out
+
+
+@pytest.fixture()
+def live(tmp_path):
+    """A live library whose book `inwal1` is committed only in the WAL.
+
+    The writer stays open, as a running server's connection would.
+    """
+    db = tmp_path / "live" / "mnemo.db"
+    init_db(db)
+    with closing(sqlite3.connect(db)) as conn:
+        _add_book(conn, "inmain")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _add_book(conn, "inwal1")
+        conn.commit()
+        assert b"inwal1" not in db.read_bytes()
+        yield db
+
+
+@pytest.fixture()
+def no_chroma():
+    """A client factory for restores that must fail before touching vectors."""
+
+    def factory():
+        raise AssertionError("vectors were touched")
+
+    return factory
+
+
+class TestRestoreOverLiveLibrary:
+    @pytest.mark.parametrize(("edit", "match"), BAD_ARCHIVES.values(), ids=BAD_ARCHIVES.keys())
+    def test_bad_archive_leaves_the_library_as_it_was(
+        self, archive, live, no_chroma, tmp_path, edit, match
+    ):
+        bad = _repack(archive, tmp_path / "work", edit)
+        before = _files(live.parent)
+
+        with pytest.raises(ValueError, match=match):
+            restore_backup(bad, live, no_chroma, force=True)
+
+        assert _files(live.parent) == before
+        assert _book_ids(live) == ["inmain", "inwal1"]
+
+    @pytest.mark.parametrize("damage", ["truncated", "not-an-archive"])
+    def test_corrupt_archive_leaves_the_library_as_it_was(self, archive, live, no_chroma, damage):
+        data = archive.read_bytes()
+        archive.write_bytes(data[: len(data) // 2] if damage == "truncated" else b"junk" * 99)
+        before = _files(live.parent)
+
+        with pytest.raises(ValueError, match="not a readable backup"):
+            restore_backup(archive, live, no_chroma, force=True)
+
+        assert _files(live.parent) == before
+
+    def test_missing_archive_leaves_the_library_as_it_was(self, live, no_chroma, tmp_path):
+        before = _files(live.parent)
+        with pytest.raises(FileNotFoundError):
+            restore_backup(tmp_path / "absent.tar.gz", live, no_chroma, force=True)
+        assert _files(live.parent) == before
+
+    def test_failed_restore_to_a_new_path_creates_nothing(self, archive, no_chroma, tmp_path):
+        bad = _repack(archive, tmp_path / "work", _scribble_db)
+        target = tmp_path / "new" / "mnemo.db"
+        target.parent.mkdir()
+
+        with pytest.raises(ValueError):
+            restore_backup(bad, target, no_chroma)
+
+        assert list(target.parent.iterdir()) == []
+
+    def test_an_open_connection_sees_the_restored_books(self, archive, live, ephemeral_client):
+        """A running server keeps working: it reads the new rows and its writes last."""
+        with closing(sqlite3.connect(live)) as server:
+            assert server.execute("SELECT COUNT(*) FROM books").fetchall() == [(2,)]
+
+            restore_backup(archive, live, ephemeral_client, force=True)
+
+            assert server.execute("SELECT id FROM books").fetchall() == [("abc123",)]
+            _add_book(server, "later1")
+            server.commit()
+        assert _book_ids(live) == ["abc123", "later1"]
+        with closing(sqlite3.connect(live)) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert ephemeral_client.get_collection("mnemo").count() == 5
+
+    def test_a_locked_library_is_reported_busy_and_kept(
+        self, archive, live, no_chroma, monkeypatch
+    ):
+        monkeypatch.setattr("mnemo.backup.BUSY_SECONDS", 0.1)
+        before = _content(live.parent)
+        with closing(sqlite3.connect(live, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with pytest.raises(RuntimeError, match="library is busy"):
+                restore_backup(archive, live, no_chroma, force=True)
+            writer.execute("ROLLBACK")
+
+        assert _content(live.parent) == before
+        assert _book_ids(live) == ["inmain", "inwal1"]
+
+    def test_a_library_with_another_page_size_is_replaced(
+        self, populated_library, ephemeral_client, tmp_path
+    ):
+        db_path, chroma_client, _col = populated_library
+        with closing(sqlite3.connect(db_path)) as conn:
+            # Leaves a gap in the rowids that the search index refers to.
+            conn.execute("DELETE FROM chunks WHERE id = 'chunk-0'")
+            conn.execute("UPDATE chunks SET content = 'zebra' WHERE id = 'chunk-2'")
+            conn.commit()
+        archive = tmp_path / "gap.tar.gz"
+        create_backup(db_path, chroma_client, archive)
+        live = tmp_path / "live" / "mnemo.db"
+        live.parent.mkdir()
+        with closing(sqlite3.connect(live)) as conn:
+            conn.execute("PRAGMA page_size = 8192")
+            conn.execute("VACUUM")
+        init_db(live)
+
+        restore_backup(archive, live, ephemeral_client, force=True)
+
+        with closing(sqlite3.connect(live)) as conn:
+            assert conn.execute("PRAGMA page_size").fetchone() == (8192,)
+            assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            found = conn.execute(
+                "SELECT c.id FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid "
+                "WHERE chunks_fts MATCH 'zebra'"
+            ).fetchall()
+        assert found == [("chunk-2",)]
+
+    @pytest.mark.parametrize("damage", ["not-a-database", "truncated", "found-while-copying"])
+    def test_a_library_too_damaged_to_open_is_kept_aside(
+        self, archive, live, ephemeral_client, tmp_path, monkeypatch, damage
+    ):
+        hurt = tmp_path / "hurt" / "mnemo.db"
+        hurt.parent.mkdir()
+        data = b"junk" * 2000 if damage == "not-a-database" else live.read_bytes()[:5000]
+        hurt.write_bytes(data)
+        Path(f"{hurt}-wal").write_bytes(b"old wal")
+        if damage == "found-while-copying":
+            # Skips the first read of the live file, so the copy itself meets the damage.
+            real = backup_module.read_schema_version
+            monkeypatch.setattr(
+                backup_module,
+                "read_schema_version",
+                lambda conn: (
+                    0
+                    if str(hurt) in str(conn.execute("PRAGMA database_list").fetchall())
+                    else real(conn)
+                ),
+            )
+
+        result = restore_backup(archive, hurt, ephemeral_client, force=True)
+
+        assert _book_ids(hurt) == ["abc123"]
+        [kept] = [p for p in hurt.parent.iterdir() if re.search(r"\.damaged-[-\d]+$", p.name)]
+        assert Path(f"{kept}-wal").read_bytes() == b"old wal"
+        assert kept.read_bytes() == data
+        assert str(kept) in result["notes"][0]
+
+    def test_a_damaged_library_that_cannot_be_moved_says_so(
+        self, archive, no_chroma, tmp_path, monkeypatch
+    ):
+        hurt = tmp_path / "hurt.db"
+        hurt.write_bytes(b"junk" * 2000)
+
+        def refuse(_self, _target):
+            raise PermissionError("no")
+
+        monkeypatch.setattr(Path, "rename", refuse)
+        with pytest.raises(RuntimeError, match="could not be moved aside"):
+            restore_backup(archive, hurt, no_chroma, force=True)
+        assert hurt.read_bytes() == b"junk" * 2000
+
+    def test_column_names_in_another_case_are_accepted(
+        self, archive, live, ephemeral_client, tmp_path
+    ):
+        edit = _edit_db("ALTER TABLE books RENAME COLUMN publisher TO Publisher")
+        restore_backup(
+            _repack(archive, tmp_path / "work", edit), live, ephemeral_client, force=True
+        )
+        assert _book_ids(live) == ["abc123"]
+
+    def test_an_unreadable_library_is_not_mistaken_for_a_damaged_one(
+        self, archive, live, no_chroma
+    ):
+        before = _content(live.parent)
+        live.chmod(0o000)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+                restore_backup(archive, live, no_chroma, force=True)
+        finally:
+            live.chmod(0o644)
+        assert _content(live.parent) == before
+
+    def test_replacing_a_newer_library_says_so(self, archive, live, ephemeral_client):
+        with closing(sqlite3.connect(live)) as conn:
+            conn.execute("UPDATE schema_version SET version = ?", (LATEST_VERSION + 1,))
+            conn.commit()
+
+        result = restore_backup(archive, live, ephemeral_client, force=True)
+
+        assert f"schema v{LATEST_VERSION + 1}" in result["notes"][0]
+        assert _book_ids(live) == ["abc123"]
+
+    def test_a_killed_restore_leaves_all_old_or_all_new_books(self, tmp_path):
+        result = subprocess.run(
+            [sys.executable, "-c", _KILL_LOOP, str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        outcomes = result.stdout.split()
+        assert set(outcomes) == {"old", "new"}, outcomes
+
+    def test_restore_follows_a_symlinked_library(self, archive, live, ephemeral_client, tmp_path):
+        link = tmp_path / "home" / "mnemo.db"
+        link.parent.mkdir()
+        link.symlink_to(live)
+
+        restore_backup(archive, link, ephemeral_client, force=True)
+
+        assert link.is_symlink()
+        assert _book_ids(live) == ["abc123"]
+
+    def test_older_backup_restores_and_migrates(self, archive, live, ephemeral_client, tmp_path):
+        def age(work: Path) -> None:
+            _edit_db("DROP TABLE figures; UPDATE schema_version SET version = 11")(work)
+            _edit_json("manifest.json", schema_version=11)(work)
+
+        old = _repack(archive, tmp_path / "work", age)
+
+        manifest = restore_backup(old, live, ephemeral_client, force=True)
+
+        assert manifest["schema_version"] == 11
+        assert _book_ids(live) == ["abc123"]
+        with closing(sqlite3.connect(live)) as conn:
+            assert conn.execute("SELECT version FROM schema_version").fetchall() == [
+                (LATEST_VERSION,)
+            ]
+            assert conn.execute("SELECT COUNT(*) FROM figures").fetchone() == (0,)
+
+    def test_failed_migration_leaves_the_library_as_it_was(
+        self, archive, live, no_chroma, tmp_path
+    ):
+        # Stamped 6, but already has the column migration 7 adds.
+        old = _repack(archive, tmp_path / "work", _edit_db("UPDATE schema_version SET version = 6"))
+        before = _files(live.parent)
+
+        with pytest.raises(ValueError, match="mnemo.db"):
+            restore_backup(old, live, no_chroma, force=True)
+
+        assert _files(live.parent) == before
+
+    def test_vector_failure_says_the_books_were_restored(self, archive, live):
+        def broken():
+            raise OSError("chroma is down")
+
+        with pytest.raises(VectorRestoreError, match="chroma is down") as caught:
+            restore_backup(archive, live, broken, force=True)
+
+        assert "Books were restored" in str(caught.value)
+        assert "vectors were not" in str(caught.value)
+        assert _book_ids(live) == ["abc123"]
+
+    def test_backup_of_a_newer_library_is_refused(self, live, no_chroma, tmp_path):
+        with closing(sqlite3.connect(live)) as conn:
+            conn.execute("UPDATE schema_version SET version = ?", (LATEST_VERSION + 1,))
+            conn.commit()
+        before = _content(live.parent)
+
+        with pytest.raises(SchemaTooNewError):
+            create_backup(live, no_chroma, tmp_path / "out.tar.gz")
+
+        assert _content(live.parent) == before
+
+
+class TestRestoreCommand:
+    @pytest.fixture()
+    def home(self, tmp_path, monkeypatch):
+        """A temporary HOME holding a small library and its vectors."""
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        init_db(home / ".mnemo" / "mnemo.db")
+        chroma = home / ".mnemo" / "chroma"
+        chroma.mkdir()
+        (chroma / "marker").write_bytes(b"old vectors")
+        return home
+
+    def test_bad_archive_leaves_books_and_vectors_as_they_were(self, home, archive, tmp_path):
+        bad = _repack(archive, tmp_path / "work", _scribble_db)
+        before = _files(home)
+
+        result = CliRunner().invoke(app, ["restore", str(bad), "--force"])
+
+        assert result.exit_code == 1
+        assert "Restore failed" in result.output
+        assert _files(home) == before
+
+    def test_restores_books_and_vectors(self, home, archive):
+        result = CliRunner().invoke(app, ["restore", str(archive), "--force", "--json"])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["vector_count"] == 5
+        assert _book_ids(home / ".mnemo" / "mnemo.db") == ["abc123"]
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_vector_failure_exits_non_zero(self, home, archive, monkeypatch, as_json):
+        def broken(*args, **kwargs):
+            raise RuntimeError("chroma is down")
+
+        monkeypatch.setattr("chromadb.PersistentClient", broken)
+        args = ["restore", str(archive), "--force"] + (["--json"] if as_json else [])
+
+        result = CliRunner().invoke(app, args)
+
+        assert result.exit_code == 1
+        if as_json:
+            payload = json.loads(result.stdout)
+            assert payload["books_restored"] is True
+            assert payload["vectors_restored"] is False
+            message = payload["error"]
+        else:
+            message = " ".join(result.output.split())
+        assert "Books were restored" in message
+        assert "vectors were not" in message
+        assert _book_ids(home / ".mnemo" / "mnemo.db") == ["abc123"]

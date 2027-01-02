@@ -12,7 +12,22 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from mnemo.storage.migrations import apply_pending_migrations, ensure_schema_version
+from mnemo.storage.migrations import (
+    LATEST_VERSION,
+    apply_pending_migrations,
+    ensure_schema_version,
+)
+
+
+class SchemaTooNewError(RuntimeError):
+    """The library was written by a newer mnemo than this one."""
+
+    def __init__(self, path: Path, found: int) -> None:
+        super().__init__(
+            f"The library at {path} has schema version {found}, but this mnemo supports "
+            f"up to version {LATEST_VERSION}. Upgrade mnemo to open it. Nothing was changed."
+        )
+
 
 # Schema SQL statements
 _SCHEMA_SQL = """
@@ -149,6 +164,42 @@ def get_db_path() -> Path:
     return db_dir / "mnemo.db"
 
 
+def read_schema_version(conn: sqlite3.Connection) -> int:
+    """Read a database's schema version; 0 if it holds none.
+
+    Raises:
+        ValueError: If the stored version is not an integer.
+    """
+    # fetchall, so no read transaction outlives the query.
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_version'").fetchall():
+        return 0
+    [(version,)] = conn.execute("SELECT MAX(version) FROM schema_version").fetchall()
+    if version is None:
+        return 0
+    if not isinstance(version, int):
+        raise ValueError(f"The database's schema version is {version!r}, not a whole number.")
+    return version
+
+
+def _open(db_path: Path) -> sqlite3.Connection:
+    """Open a supported database with foreign keys and WAL mode on."""
+    conn = sqlite3.connect(db_path)
+    try:
+        # Closing the last connection would otherwise fold the WAL into a refused library.
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        version = read_schema_version(conn)
+        if version > LATEST_VERSION:
+            raise SchemaTooNewError(db_path, version)
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, False)
+        conn.execute("PRAGMA foreign_keys = ON")
+        # Use WAL mode for better concurrency
+        conn.execute("PRAGMA journal_mode = WAL")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
 def init_db(db_path: Path | None = None) -> None:
     """Initialize the database schema.
 
@@ -157,6 +208,9 @@ def init_db(db_path: Path | None = None) -> None:
 
     Args:
         db_path: Path to database file. Defaults to ~/.mnemo/mnemo.db
+
+    Raises:
+        SchemaTooNewError: If a newer mnemo wrote the database.
     """
     if db_path is None:
         db_path = get_db_path()
@@ -164,12 +218,8 @@ def init_db(db_path: Path | None = None) -> None:
     # Ensure parent directory exists
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(db_path)
+    conn = _open(db_path)
     try:
-        # Enable foreign keys
-        conn.execute("PRAGMA foreign_keys = ON")
-        # Use WAL mode for better concurrency
-        conn.execute("PRAGMA journal_mode = WAL")
         # Execute schema
         conn.executescript(_SCHEMA_SQL)
         conn.commit()
@@ -194,6 +244,9 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     Returns:
         Configured SQLite connection
 
+    Raises:
+        SchemaTooNewError: If a newer mnemo wrote the database.
+
     Note:
         Caller is responsible for closing the connection. A plain ``with``
         only commits or rolls back; wrap it in ``contextlib.closing`` to close it.
@@ -201,8 +254,6 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     if db_path is None:
         db_path = get_db_path()
 
-    conn = sqlite3.connect(db_path)
+    conn = _open(db_path)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
     return conn
