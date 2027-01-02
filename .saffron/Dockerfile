@@ -2,7 +2,7 @@
 FROM saffron/cell-base:python
 
 # Pinned to the uv that wrote uv.lock. Bump the two together.
-ARG UV_VERSION=0.12.18
+ARG UV_VERSION=0.13.7
 RUN python -m pip install --no-cache-dir --break-system-packages "uv==${UV_VERSION}" \
  && uv --version
 
