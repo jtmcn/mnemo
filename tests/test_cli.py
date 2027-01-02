@@ -93,7 +93,7 @@ class TestHelp:
         """Add command help shows format info."""
         result = runner.invoke(app, ["add", "--help"])
         assert result.exit_code == 0
-        assert ".epub" in result.stdout or ".docx" in result.stdout
+        assert ".epub, .pdf" in result.stdout
 
     def test_list_help(self) -> None:
         """List command help shows description."""

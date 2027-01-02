@@ -261,7 +261,7 @@ async def add_book(
     """Add a book to your library.
 
     Parses the book, chunks the content, generates embeddings, and makes it
-    searchable. Supports EPUB, DOCX and PDF formats. May take 1-5 minutes for
+    searchable. Supports EPUB and PDF formats. May take 1-5 minutes for
     large books due to embedding generation. Detects duplicates by file hash
     and by parsed content, so a copy with edited metadata is recognised;
     use force=true to re-index.
@@ -270,7 +270,7 @@ async def add_book(
     message starting with "Error:".
 
     Args:
-        file_path: Absolute path to the book file (.epub, .docx, .pdf) on the
+        file_path: Absolute path to the book file (.epub, .pdf) on the
             machine running the mnemo server, not the client's machine
         force: If true, re-indexes even if the book already exists
         chunk_min_tokens: Minimum tokens per chunk (default 400, min 100)
@@ -374,7 +374,8 @@ async def reindex_all_books(
     Re-parses every book, re-chunks content, and regenerates embeddings.
     Use this after upgrading mnemo to pick up improved chunking or embedding
     changes. Source files are read from the server's disk; books whose
-    files are missing there are skipped.
+    files are missing there are skipped, and so are DOCX books, which mnemo can
+    no longer read. Skipped books stay in the library unchanged.
     This is a long-running operation (may take several minutes).
 
     Returns a summary of results per book (success/skipped/failed counts and details),

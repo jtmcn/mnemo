@@ -6,7 +6,7 @@
 
 Personal technical book library with semantic search via MCP.
 
-Mnemo indexes EPUB, DOCX and PDF books you already own — keeping code, math and
+Mnemo indexes EPUB and PDF books you already own — keeping code, math and
 table blocks intact — and exposes them to Claude Code and Claude Desktop as MCP tools,
 so an answer arrives with the book and section it came from. The same library is
 searchable from the terminal with `mnemo search`.
@@ -41,7 +41,7 @@ def test_subtraction():
 
 ## Features
 
-- **Structure-preserving parsing** — EPUB and DOCX, with code, math and table
+- **Structure-preserving parsing** — EPUB, with code, math and table
   blocks never split across chunks, so a listing arrives whole.
 - **PDF** — born-digital PDFs, sectioned by their bookmark outline, with
   monospace blocks kept whole as code and running headers, footers and
@@ -127,6 +127,9 @@ first insert. Re-embed from scratch after a switch:
 rm -rf ~/.mnemo/chroma && mnemo reindex
 ```
 
+DOCX books added before 6.0.0 can't be re-embedded, so this leaves them with
+keyword search only.
+
 ## Upgrading
 
 Mnemo won't open a library that a newer version has upgraded. It names both
@@ -170,11 +173,21 @@ schema versions and changes nothing; upgrade mnemo to open it.
   outlines go stale, and so do reading positions whose last chunk changed.
 - **5.9.1** fixes PDF symbols read as other characters (`5` for `=`, `!` for
   `κ`, `:` for `→`). PDFs already indexed need `mnemo reindex --book ID`.
+- **6.0.0** ends DOCX support: `mnemo add` refuses `.docx` files, so convert them
+  to EPUB first. DOCX books already in the library stay listed, searchable and
+  readable with their summaries, and `mnemo reindex` skips them unchanged. To
+  move one over, add the converted EPUB, check that `mnemo list` shows it as a
+  second entry, then `mnemo remove` the old one. Removing it also deletes its summaries and
+  reading positions, and they don't carry over to the new book; save a copy first
+  with `mnemo summary export`. Keep a `mnemo backup` too: a DOCX book's text and
+  vectors can't be rebuilt from its file any more. `mnemo export` leaves DOCX
+  books out, and a `mnemo add` batch stops at a `.docx` file, even one already in
+  the library with `--skip-existing`.
 
 ## CLI
 
 ```sh
-mnemo add book.epub other.docx paper.pdf   # index one or more books
+mnemo add book.epub paper.pdf         # index one or more books
 mnemo add *.epub --collection "SRE"   # tag a batch; --skip-existing for unattended runs
 mnemo add --force --force-metadata book.pdf   # re-read title/author from the file
 mnemo list --check-embeddings         # which books have vectors (none = keyword-only)
@@ -420,7 +433,7 @@ Created when first needed, not currently configurable:
 
 Source book files are read in place and never copied or modified; `mnemo remove`
 leaves them alone. Because the library stores absolute paths, `mnemo reindex`
-skips books whose files have moved.
+skips books whose files have moved. It also skips DOCX books added before 6.0.0.
 
 ## Development
 

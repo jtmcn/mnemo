@@ -32,6 +32,12 @@ def _isolate_embedding_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_home(tmp_path_factory, monkeypatch):
+    """Keep tests that use the default library out of the developer's real ~/.mnemo."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
 @pytest.fixture
 def library(tmp_path):
     """A seeded search library: real SQLite, in-memory vectors."""

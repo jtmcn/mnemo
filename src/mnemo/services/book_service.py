@@ -19,7 +19,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from mnemo.ingest import Stored, carry_over, store_book
-from mnemo.parsing import SUPPORTED_FORMATS, ContentBlock, hash_file, parse_book
+from mnemo.parsing import (
+    DOCX_ENDED,
+    DOCX_REJECTED,
+    SUPPORTED_FORMATS,
+    ContentBlock,
+    hash_file,
+    is_docx,
+    parse_book,
+)
 from mnemo.services.summary_service import stale_count
 from mnemo.storage import BookRepository, get_connection, init_db
 
@@ -124,7 +132,7 @@ def intake(
     """Take one book file into the library and report what happened.
 
     Args:
-        path: Book file to take in (.epub, .docx, .pdf)
+        path: Book file to take in (.epub, .pdf)
         on_duplicate: What to do when the file hash or content is already indexed —
             "reject" (default) rejects with reason "duplicate" (same bytes) or
             "duplicate_content" (same parsed content), "skip" reports
@@ -148,6 +156,8 @@ def intake(
     if not path.exists():
         return _rejected("not_found", f"File not found: {path}")
 
+    if is_docx(path):
+        return _rejected("unsupported_format", DOCX_REJECTED)
     if path.suffix.lower() not in SUPPORTED_FORMATS:
         return _rejected(
             "unsupported_format",
@@ -363,7 +373,8 @@ def reindex(
 
     Each Book keeps its id and edited metadata. Entries whose files are now
     byte-identical fold into one (`merged`); entries that only share content
-    are kept apart. The first embedding failure stops the run, since storing
+    are kept apart. DOCX books and books without a source file are `skipped`,
+    untouched. The first embedding failure stops the run, since storing
     deletes a Book's old vectors first; the rest are reported `skipped`.
 
     Raises:
@@ -384,7 +395,8 @@ def reindex(
         books = [b for b in books if b.id in book_ids or b.file_hash in hashes]
 
     # A real round-trip is the only check that catches a bad key or model.
-    if embed:
+    # A run of only DOCX books embeds nothing, so it needs no endpoint.
+    if embed and any(not is_docx(b.file_path or "") for b in books):
         from mnemo.embeddings import Embedder
 
         Embedder().embed_one("preflight")
@@ -392,12 +404,12 @@ def reindex(
     rows: list[ReindexRow] = []
     file_hashes: dict[str, str] = {}
     for index, book in enumerate(books):
-        if not book.file_path or not Path(book.file_path).exists():
-            reason = "Source file not found" if book.file_path else "No file path stored"
+        if reason := _skip_reason(book):
             rows.append(ReindexRow(book.id, book.title, "skipped", 0, reason))
             continue
+        source = Path(book.file_path or "")
         try:
-            plan = _reindex_plan(book, Path(book.file_path), file_hashes, db_path)
+            plan = _reindex_plan(book, source, file_hashes, db_path)
             if isinstance(plan, ReindexRow):
                 rows.append(plan)
                 continue
@@ -436,7 +448,7 @@ def reindex(
                     other.title,
                     "skipped",
                     0,
-                    "Stopped after an embedding failure; not re-indexed",
+                    _skip_reason(other) or "Stopped after an embedding failure; not re-indexed",
                 )
                 for other in books[index + 1 :]
             )
@@ -456,6 +468,18 @@ def reindex(
             )
 
     return ReindexReport(_relabel_folded(rows, file_hashes, db_path))
+
+
+def _skip_reason(book: Book) -> str | None:
+    """Why reindex must leave `book` alone, or None if its source can be re-read."""
+    if not book.file_path:
+        return "No file path stored"
+    # Before the missing-file check: putting a DOCX file back would not help.
+    if is_docx(book.file_path):
+        return f"{DOCX_ENDED}; the stored book is unchanged"
+    if not Path(book.file_path).exists():
+        return "Source file not found"
+    return None
 
 
 def _stale_summaries(book_id: str, db_path: Path | None) -> int:

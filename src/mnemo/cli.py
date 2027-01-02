@@ -1,7 +1,7 @@
 """Command-line interface for Mnemo.
 
 Provides commands to manage the book library and MCP server:
-- add: Add book files (.epub, .docx, .pdf) to the library
+- add: Add book files (.epub, .pdf) to the library
 - remove: Remove a book by ID
 - list: List all indexed books
 - search: Search books for content
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import shlex
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -75,7 +76,7 @@ def add(
     paths: Annotated[
         list[Path],
         typer.Argument(
-            help="Book file(s) to add (.epub, .docx, .pdf)",
+            help="Book file(s) to add (.epub, .pdf)",
             exists=False,  # We validate manually for better error messages
             readable=False,  # Avoid os.access() which fails on macOS TCC-protected dirs
         ),
@@ -122,7 +123,7 @@ def add(
     """Add book file(s) to the library.
 
     Parses the book, chunks content, generates embeddings, and stores
-    everything for search. Supports .epub, .docx and .pdf files.
+    everything for search. Supports .epub and .pdf files.
     """
     if force and skip_existing:
         # Directly contradictory for a duplicate, and guessing wrong means
@@ -354,7 +355,10 @@ def export(
 
     Writes one path per line, suitable for re-importing with:
         mnemo add (cat book-paths.txt)
+
+    DOCX books are left out, since mnemo can no longer add them.
     """
+    from mnemo.parsing import is_docx
     from mnemo.storage import BookRepository, get_connection, init_db
 
     init_db()
@@ -363,8 +367,14 @@ def export(
     books = book_repo.list_all()
     conn.close()
 
-    paths = [book.file_path for book in books if book.file_path]
+    stored = [book.file_path for book in books if book.file_path]
+    paths = [path for path in stored if not is_docx(path)]
+    left_out = len(stored) - len(paths)
 
+    if left_out:
+        console.print(
+            f"[yellow]Left out {left_out} DOCX book(s): mnemo can no longer add them.[/yellow]"
+        )
     if not paths:
         console.print("[yellow]No books with file paths to export.[/yellow]")
         raise typer.Exit(1)
@@ -501,7 +511,8 @@ def reindex(
 
     Re-parses books, re-chunks content, and regenerates embeddings for every
     book. Useful after upgrading mnemo's chunking or embedding pipeline.
-    Books whose source files are missing are skipped.
+    Books whose source files are missing are skipped, and so are DOCX books,
+    which mnemo can no longer read; both stay in the library unchanged.
     """
     from mnemo.services.book_service import reindex as reindex_library
     from mnemo.storage import BookRepository, get_connection, init_db
@@ -586,6 +597,10 @@ def reindex(
             console.print(
                 f"  {labels[r.status]} {escape(r.title)} ({r.book_id}) - {escape(detail)}"
             )
+    else:
+        reasons = Counter(r.message for r in report.rows if r.status == "skipped")
+        for reason, n in reasons.items():
+            console.print(f"  {labels['skipped']} {n} book(s): {escape(reason)}")
     for r in report.rows:
         if r.stale_summaries:
             what = (
